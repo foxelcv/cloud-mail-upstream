@@ -246,8 +246,10 @@ W3:
   **Evidence**: commit `892a3fc`(实现)、`58c844b`(R4 修复)、R5 修复见 Update Log · verify `cd mail-vue; node node_modules/vitest/vitest.mjs run src/utils/mail-page-scroll.spec.js src/components/mail-detail/index.spec.js src/components/safe-mail/interaction.spec.js src/utils/keyboard-guard.spec.js src/views/all-email/index.spec.js` → 5 files passed, EXIT=0 · files `mail-vue/src/utils/mail-page-scroll.js:41`(planPageStep)、`components/mail-detail/index.vue:306`(pageScroll)、`components/safe-mail/index.vue:290`(frameScroller)、`views/all-email/index.vue:343,357`(readOn / readNext)、`utils/keyboard-guard.js:27`(Shift 仅放行空格)· AC 增补 A「成功状态」四条:一直按空格读完(翻页 + 到底换信)、Shift+空格上翻不换信、独立页 ↓ 后空格预览、未加载完不跳 · 变体扫描:`git grep -n "useMailKeyboard(\|toggleCurrent" -- mail-vue/src ':!*.spec.js'` 仅全部邮件使用,无残留
 - [x] T-12 增补 A:单测 + e2e(真实 Chrome)
   **Evidence**: commit `892a3fc`、`58c844b`、`445733d`、R6 取舍提交(测试随实现同提交)· `cd mail-vue; node node_modules/vitest/vitest.mjs run` → Test Files 40 passed, Tests 573 passed, EXIT=0 · `cd tests/e2e; pnpm exec playwright test -c zz-local.config.js specs/all-mail-workbench.spec.js` → 11 passed, EXIT=0(Chrome 159)· body 滚动模板读到末段(`:189`;退回修复前版本 EXIT=1)· 覆盖 AC:分栏长邮件翻页 + Shift+空格上翻 + 到底换信(`all-mail-workbench.spec.js:120`)、下分栏每步不越过已见区间(`:151`)、独立页短邮件一下换信(`:90`)、不点击 ↓ + 空格预览(`:227`,`--repeat-each=8` EXIT=0)
-- [ ] T-13 增补 A:Codex 代码评审 → 修复 → 推送([skip ci])
-- [ ] T-14 增补 A:备份 → 部署 → 线上冒烟
+- [x] T-13 增补 A:Codex 代码评审 → 修复 → 推送([skip ci])
+  **Evidence**: R4 `code-review4.codex.md`、R5 `code-review5.codex.md`、R6 `code-review6.codex.md`(超出两轮预算,R6 由主 AI 取舍,见 Update Log)· commit `892a3fc` `58c844b` `445733d` `d13d2af` · `git push origin main` → `1ade14b..d13d2af`,`gh run list -R foxelcv/cloud-mail-upstream --limit 1` 无新运行 · AC 增补 A 成功状态
+- [x] T-14 增补 A:备份 → 部署 → 线上冒烟
+  **Evidence**: 备份 `F:\Email\cloud-mail-backups\d1-backup-20261230-003316.sql`(80MB)· `pnpm exec wrangler deploy --config wrangler.prod.toml` EXIT=0,版本 `31b21954`(回滚目标 `0448d5ce`),db/kv 绑定齐全 · `/` `/all-mail` `/link` 200,websiteConfig 200 · 线上 `assets/email-C_8QABa8.js` 含新提示文案 · 未做:真人在线上按空格的验收(待用户)
 
 ## Update Log
 
