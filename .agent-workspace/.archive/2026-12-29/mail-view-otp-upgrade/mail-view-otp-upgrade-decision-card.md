@@ -223,7 +223,7 @@ W3:
 - [x] T-9 Codex 代码评审 → 修复 → 提交并推送
   **Evidence**: R1 `code-review1.codex.md`(6 采纳 1 驳回,`4ed322e`);R2 `code-review2.codex.md`(0 critical,2 important 均采纳并修复);R3 `code-review3.codex.md`(0 critical,3 important 均采纳,`b8cda02`);推送 `3211f3c..b8cda02` 带 [skip ci],`gh run list` 无新运行
 - [x] T-10 征得用户同意 → 备份 → 部署 → 线上冒烟
-  **Evidence**: 备份 `d1-backup-20261229-232023.sql`(80MB,email 3816 行,本地不入库) · 部署版本 `0448d5ce`(回滚目标 `0549bf38`),绑定 db/kv/ai/ws/限流齐全 · D1 `link_confirm=1`、`ai_code=2` · KV 缓存 `aiCode:2 linkConfirm:1 version 309+fork.2` · `/` `/login` `/all-email` `/link` 200,`/link` no-store + no-referrer,未知分享 404,登录接口正常 · 真实 iPhone 验收待用户
+  **Evidence**: 备份 `F:\Email\cloud-mail-backups\d1-backup-20261229-232023.sql`(80MB,email 3816 行;放仓库外,因 `.gitignore:46` 不忽略归档目录) · 部署版本 `0448d5ce`(回滚目标 `0549bf38`),绑定 db/kv/ai/ws/限流齐全 · D1 `link_confirm=1`、`ai_code=2` · KV 缓存 `aiCode:2 linkConfirm:1 version 309+fork.2` · `/` `/login` `/all-email` `/link` 200,`/link` no-store + no-referrer,未知分享 404,登录接口正常 · 真实 iPhone 验收待用户
 
 顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
 
