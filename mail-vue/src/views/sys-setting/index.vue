@@ -75,6 +75,18 @@
               </div>
               <div class="setting-item">
                 <div>
+                  <span>{{ $t('linkConfirmSetting') }}</span>
+                  <el-tooltip effect="dark" :content="$t('linkConfirmSettingDesc')">
+                    <Icon class="warning" icon="fe:warning" width="18" height="18"/>
+                  </el-tooltip>
+                </div>
+                <div>
+                  <el-switch :before-change="beforeChange" :active-value="0" :inactive-value="1"
+                             @change="changeField('linkConfirm', $event)" v-model="setting.linkConfirm"/>
+                </div>
+              </div>
+              <div class="setting-item">
+                <div>
                   <span>{{ $t('emailPrefix') }}</span>
                 </div>
                 <div class="forward">

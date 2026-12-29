@@ -1,0 +1,227 @@
+# 全部邮件视图 / 验证码复制 / 链接确认 / 分享页适配 / 快捷建邮箱 · 决策卡
+
+状态:用户 2026-12-29 批准全部推荐项(D1=甲 页内弹窗+确认页兜底;D2=上线时打开「仅规则」;D3=默认关闭)。基线提交 `3211f3c`(main)。
+
+### 🏗️ 1. 边界决策
+
+**成功状态**(来源:用户 2026-12-29 需求原文)
+
+NOT「组件写好、单测绿」,BUT:
+
+1. 管理员在「全部邮件」里不离开列表就能连续看多封邮件(右侧/底部分栏,或选中后按空格预览);窗口变窄时自动退回能用的布局。
+2. 任何人在列表里看到验证码,点一下就复制成功并看到提示,不用进详情;验证码邮件不论中、英、日、韩、西、俄等主流语言都能认出来。
+3. 系统设置打开「链接访问确认」后,点击邮件里的链接**不会直接跳走**,先看到完整地址,再选「前往」或「复制」;登录端和分享页一致,iPhone 也一致。
+4. 管理员在「全部邮件」页直接建邮箱:看得到可用域名,能手填前缀或一键随机。
+
+**不得发生**:邮件里的脚本被执行;开关开启时存在能绕过确认直接跳转的链接;收信因识别规则出错而丢信;其他列表(收件箱/发件/星标/文件夹/回收站/草稿)的布局、行高、打开方式与快捷键改变;未经用户确认的生产部署。
+
+**生效范围**
+
+| 能力 | 范围 |
+|---|---|
+| 分栏、紧凑列表、空格预览、↑/↓、建邮箱入口 | 仅全部邮件 |
+| 列表验证码按钮新外观 | 所有列表(原本就都有该标签) |
+| 列表收件邮箱点击复制 | 仅全部邮件(只有它显示该行) |
+| 详情页验证码条、地址复制、正文高亮、链接确认 | 所有详情页 + 分享页 |
+| 建邮箱弹窗增强(随机、预览、复制) | 两个入口共用同一弹窗,收件箱同时获得 |
+
+**运行上下文**:单管理员自用型部署(Cloudflare Worker + D1 + KV),生产约 3816 封收件、0 条分享;分享访客匿名、可能用 iPhone;输入(邮件正文)完全由陌生发件人控制。不可逆效应:D1 加列(仅新增、可空转)、生产部署。
+
+**限界上下文**:识别规则 = 收信摄取域(worker);展示/高亮/复制/确认 = 前端展示域;建邮箱 = 账号域(已有唯一居所 `mailbox-provision.js`,本次不改)。
+
+**不变量**
+- INV-1 邮件正文内脚本永不执行(sandbox 无 `allow-scripts` + 内层 CSP `script-src 'none'`,两道都在)。
+- INV-2 链接确认开启时失败方向为「仍需确认」:页内弹窗不可用 → 落到确认页,而不是直接跳转。
+- INV-3 验证码的**判定**只在 worker 摄取链上发生一次,前端只展示 `email.code`,不另写一套识别规则。
+- INV-4 识别永不阻塞收信(沿用 `ai-service.js extract()` 的 catch 契约)。
+- INV-5 建邮箱的校验/配额/归属只走 `POST /account/add`,不新增第二个接口。
+- INV-6 验证码/完整链接不进日志、不进 URL query(确认页用 `#` 片段传递)。
+
+**ADR needed: yes** — 正文隔离框由「无同源」改为「同源但禁脚本」,部分取代已批准的 AC-SEC-09(`docs/specs/mail-share/requirements.md:258`),以后一定有人问为什么。D1 获批后、写代码前落 `docs/architecture/ADR-mail-body-frame-same-origin.md`(Proposed)。若 D1 选乙,则不需要 ADR。
+
+**Domain model: not needed** — 无跨功能共享的新基底;识别规则仍只有 `ai-service.js` 一个所有者。
+
+**non_goals**:自动给历史邮件补识别(生产 3816 封均为空,验证码早已过期);收件箱等其他列表启用分栏(组件设计成可复用,本次只在全部邮件接线);每用户独立的链接确认开关;正文自动高度;替别的用户建邮箱(沿用现有逻辑=建在当前登录者名下)。
+
+#### 待用户裁决
+
+| # | 业务问题 | 推荐 | 备选 |
+|---|---|---|---|
+| D1 | 链接确认的呈现方式 | **甲:页内弹窗**。电脑上当前页弹窗;正文里高亮的验证码/邮箱也能直接点。Safari 与所有 iPhone 浏览器有未修复的浏览器缺陷(WebKit 218086),自动改为新标签打开确认页,内容一样。代价:正文隔离框放宽一项(脚本仍被两道禁止) | **乙:全部用新标签确认页**。隔离完全不动、各浏览器一致;但不是弹窗,且正文内高亮只能看不能点(复制改由正文上方的条目完成) |
+| D2 | 上线时是否打开识别 | **打开「仅规则」**。生产现在是「关闭」,所以 3816 封里识别出 0 封;不打开,本次功能上线后看不到任何效果。仅影响之后新收的邮件;webhook / Telegram 推送若启用会同时带上验证码 | 保持关闭,由用户自己去设置页开;或「规则+AI」(规则认不出时再用 AI,消耗账户额度) |
+| D3 | 链接确认开关的初始值 | **默认关闭**,与现状一致,由管理员打开;对分享页同时生效 | 上线即开启 |
+
+### 🔍 2. 既有实现检索
+
+内部(fast-context「email list, detail, verification code, share page…」+ `git grep` + 逐文件阅读):
+
+| 需求 | 已有 | 处置 |
+|---|---|---|
+| 列表验证码点击复制 | `email-scroll/index.vue:96` `.code-tag` + `copyCode()`,右键菜单 `:259` | **已存在**,升级外观、补邮箱地址复制,不重写 |
+| 识别规则 | `mail-worker/src/service/ai-service.js` `deterministicCode/scanForCode`;入口 `email.js:106`;字段 `email.code` 已进 `emailListColumns` | 扩展规则,不另建 |
+| 复制与降级 | `composables/useCopyWithFallback.js`(剪贴板→execCommand→手动选中) | 全部复用 |
+| 正文渲染 | `components/safe-mail/`(登录端与分享页共用) | 高亮/链接确认只在这里做一次,两端同时获得 |
+| 分享页验证码卡片 | `views/share/ShareOtpCard.vue`、开关 `otpExtractionEnabled` | 复用;补列表内复制 |
+| 添加邮箱 | `layout/account/index.vue:81-117,441-543`(弹窗+域名+人机验证) | **抽成**独立组件,两处共用同一实例 |
+| 详情 | `views/content/index.vue`,详情缓存 `store/email.js loadDetail`(admin 分键)、悬停预取 | **抽成** `MailDetail` 组件,路由页与分栏共用 |
+| 前缀随机 | `reg-key/index.vue:291` 用 `Math.random` 生成注册码 | 语义不同,不复用;新增小工具函数(`crypto.getRandomValues`,字母开头) |
+
+规则现状实测(2026-12-29,临时用例跑 `aiService.extract` 后已删):27 个正例命中 8 个。漏:繁中、日×2、韩、西、葡、俄、意、土、越、阿、印尼、泰、德语 Einmalkennwort、`G-482913`、`482 913`、纯字母码、逐格拆分的 `<td>/<span>`。5 个反例误报 2 个:`promo code SAVE20`、`Login to see 1250 new jobs`。
+
+浏览器实测(Chrome 159,临时脚本后已删;分别在无 CSP 与分享页 CSP 下):
+
+| sandbox | 宿主能拦截点击/按键 | 误开新标签 | `<script>` / `onerror` / `javascript:` 执行 |
+|---|---|---|---|
+| 现状 | 否 | 是 | 否 |
+| 加 `allow-same-origin` | 是 | 否 | 否 |
+
+外部:
+- exa「WebKit bug 218086 sandbox iframe allow-same-origin…」→ https://bugs.webkit.org/show_bug.cgi?id=218086 (NEW,2025-02 仍在 iOS 复现);Open-Xchange 文档 https://documentation.open-xchange.com/ui/latest/configuration/mail-rendering.html 对 Safari 额外放开 `allow-scripts`,本卡**不采用**(同源+脚本会只剩 CSP 一道),改用确认页兜底。
+- exa「render untrusted HTML email iframe…」→ https://making.close.com/posts/rendering-untrusted-html-email-safely/ :`allow-same-origin` 且不含 `allow-scripts` + CSP 是 Close 的生产做法。
+- exa「OTP verification code extraction regex multilingual」→ https://github.com/fencercensor/otp-message-extractor (英/阿)、`SoFriendly/2fhey`(6 语)、`One-Day-Developers/otp-detector`。均不覆盖日/韩/俄等且无法与现有「就近归属」打分合并 → 参考其空格码、阿拉伯数字归一化思路,扩展自有规则,不引依赖。
+- exa「Gmail reading pane」→ https://support.google.com/mail/answer/9499937 :不分栏/右侧/底部三选一,与本需求一致。
+
+### 📐 3. 接口契约
+
+**3.1 视图模式(仅全部邮件)**
+- `mailViewMode: 'page' | 'right' | 'bottom'`,存 `ui` store 并持久化(每浏览器),默认 `page`(与现状一致)。入口:列表工具栏的切换按钮。
+- 有效模式按**内容区实测尺寸**推导(`useElementSize`,非视口):右侧需宽 ≥ 960px;底部需高 ≥ 560px 且宽 ≥ 600px;`right` 不满足 → 尝试 `bottom` → 再不满足 → `page`。只改变有效值,不改用户偏好,窗口放大后恢复。
+- 分隔条可拖动(指针 + 键盘方向键),比例持久化,限 25%–75%。
+- 分栏打开时点行 = 在分栏显示(不改路由);`page` 时点行 = 现状路由。分栏提供「在独立页打开」与关闭。
+- 列表变窄时用紧凑行。行高 JS(`itemHeight` 132/65)与 CSS(`@media max-width:1366px`)必须一致:新增 `compact` prop,与媒体查询共用同一 SCSS mixin;**不传则逐字等同现状**,其他列表零影响。
+- 当前行按 `emailId` 高亮;邮件被删/列表刷新后不存在 → 清空分栏;快速切换以最后一次选择为准(过期响应丢弃)。
+- `MailDetail` props:`summary`、`source`(`mailbox/delType/showStar/showReply/showUnread`)、`embedded`;emit `close` / `removed`。`embedded` 时不调用 `router.back()`。
+
+**3.2 键盘**
+- 当前行 = 最近一次点击、↑/↓ 移动到、或唯一勾选的那一行。`空格`:分栏模式切换分栏显隐;独立页模式打开预览浮层。浮层/分栏打开时 ↑/↓ 换邮件,`Enter` 独立页打开,`Esc` 关闭。
+- 以下情况不接管:焦点在输入框/可编辑区/按钮/菜单、有对话框或写信窗打开、输入法组合中、带修饰键、`event.repeat`。鼠标点过复选框后主动失焦,使空格预览而不是反复勾选;键盘 Tab 到复选框时空格仍是勾选。
+- 仅在全部邮件激活时监听(`onActivated/onDeactivated`,因该页被 keep-alive)。焦点在正文框内时:甲方案由宿主转发 `Esc`/`空格`;Safari 不转发(已知限制)。
+
+**3.3 识别规则(worker,`ai-service.js`)**
+- 关键词表拆到 `service/otp-lexicon.js`(纯数据):强/弱/负向按语言分组,覆盖简中、繁中、英、日、韩、西、葡、法、德、意、俄、土、越、印尼、泰、阿、荷、波兰。
+- 匹配前归一化(只为匹配):NFKC(全角)、阿拉伯/波斯数字→0-9、重音折叠。拉丁语系关键词按词边界匹配。
+- 新形态:`482 913`/`4829 1357` 分组空格(仅数字且强关键词邻近);`G-482913`→存 `482913`;逐字符拆分的 `<td>/<span>`(连续 4–8 个单字符 token 且强关键词邻近);纯大写字母码(独占一行、6–8 位、强关键词 ≤40 字符)。
+- 存储值 = 用户该粘贴的值:空格去除,连字符保留(现状与既有测试)。长度仍 4–8。
+- 降误报:弱关键词单独命中时,若候选为 4 位以下纯数字或后随可数名词/单位则拒绝;新增负向词 `promo/coupon/discount/优惠码/折扣/クーポン…`。
+- **既有 `extract-pipeline.spec.js` 不改断言、全绿。**
+
+**3.4 高亮与复制**
+- 列表:验证码与收件邮箱为可点按钮样式,复制走 `useCopyWithFallback`,成功 `ElMessage`;`.stop` 不触发打开邮件;有搜索高亮时仍可用。
+- 详情:正文上方出现「验证码 [482913] 复制」条;发件/收件/抄送地址可点复制。
+- 正文内(甲):iframe `load` 后由宿主遍历文本节点,把 `code`(允许字符间空白/连字符)与邮箱地址包成 `<mark data-mail-copy>`;跳过 `a/script/style/title/textarea`;上限 200 处与 200KB 文本,超出跳过。异常时保留原文。乙方案改为在生成 srcdoc 前静态包裹,无点击。
+- 纯文本模式用同一匹配函数渲染,不用 `v-html`。
+
+**3.5 链接确认**
+- 新设置 `linkConfirm`(列 `link_confirm INTEGER NOT NULL DEFAULT 1`;沿用全仓 0=开 1=关)。迁移函数 `forkLinkConfirmDB`(按功能命名、幂等、expand-only),`SETTING_VERSION` → `309+fork.2`。`set` 校验只收 0/1。下发:登录端 `websiteConfig.linkConfirm`;分享页由**邮件列表响应**(`listShareMails` 的 data)带布尔 `linkConfirm`,不放在 `/share/session`——访客刷新页面走 `readShareSession` 恢复(`share/index.vue` `bootstrap`),不会重新请求 session,放那里刷新一次就丢配置、绕过确认。列表响应先于任何正文展示,且随轮询更新。**缺字段一律按「需要确认」处理**(两端一致,INV-2)。前后端同一部署单元,缺字段只会出现在部署瞬间的旧响应里,代价是多点一次。
+- 正文导航入口实测(Chrome 159,2026-12-29):
+
+  | 入口 | 现状 sandbox | 加同源 | 处置 |
+  |---|---|---|---|
+  | meta refresh、表单(含 `_blank`)、MathML href | 已挡 | 已挡 | 不加新防护,e2e 钉住 |
+  | `<a>`、`<area>`、SVG `<a href / xlink:href>` | 可跳 | 可跳 | 全部改写 |
+  | 嵌套 `<iframe srcdoc>` 内链接 | 已挡 | **可跳** | 移除 `iframe/frame/object/embed` |
+
+  改写用 `DOMParser` 而非现有正则(`srcdoc.js rewriteAnchors`),否则 SVG 命名空间与实体编码会漏。
+- 开启时 `srcdoc.js` 把上表「全部改写」的 http(s) 地址改写为同源 `/link#<encodeURIComponent(url)>`(所有浏览器都先经确认);甲方案再由宿主拦截 `click/auxclick`,弹窗展示原始地址。关闭时行为与现状一致。
+- 任何时候:`javascript:`、`data:`、`file:`、`vbscript:` 等非 http/https/mailto/tel 协议的 href 被移除;删除 `<base>`,相对地址无目标则移除。
+- 弹窗与确认页共用 `LinkConfirmPanel`:完整地址(可换行、可滚动、突出主机名)、前往(`noopener,noreferrer`)、复制、取消。IDN 域名同时显示 punycode。
+- `/link` 路由匿名可访问(路由守卫放行、不请求 `websiteConfig`);只接受 http/https,非法 → 提示无效;**绝不自动跳转**。
+- `ShareOtpCard` 的验证链接、纯文本模式里被识别的链接同走确认。
+
+**3.6 分享页**
+- 列表项内加验证码复制按钮(现为 `<button>` 行,改成 `li` 内两个并列按钮,保留 `data-share-mail` 钩子)。
+- 反馈沿用 `role="status"` 页内提示:分享页禁用 `ElMessage` 是既有裁决(2026-08-27 F-0002),本次不破坏;新增页内浮动提示条,视觉上等同 Toast。
+- `otpExtractionEnabled=false` 时:不显示验证码、不高亮;邮箱地址高亮与链接确认仍生效。
+- 不得把 `ElMessage`/`ElDialog`/登录态 store 引入分享 chunk(`share-chunk.spec.js` 守)。
+
+**3.7 快捷建邮箱**
+- 抽出 `components/account-add/AddAccountDialog.vue`,在 `layout/main` 挂**一份**(人机验证依赖 `window.onTurnstile*` 全局回调,双实例会互相覆盖);`uiStore.openAddAccount()` 打开;成功后经 `accountStore` 事件通知左侧账号列表插入。
+- 弹窗增强(收件箱入口同时受益):随机生成按钮(10 位小写字母+数字、字母开头、满足 `minEmailPrefix`)、可搜索的域名选择、完整地址预览、成功后可一键复制新地址。
+- 入口仅在 `account:add` 权限且 `addEmail`/`manyEmail` 开启时显示。后端零改动;错误沿用现有文案。
+
+**链路表**
+
+| 节点 | 生产者 | 消费者 |
+|---|---|---|
+| 识别规则 | `ai-service.js` [改] | `email.js:106` → `email.code` [有] |
+| `email.code` | `email.js:116` [有] | 列表 `email-scroll:96` [改]、详情条 [建]、正文高亮 [建]、分享 `share-mail-service.js:106` [有]、webhook `:35`/telegram `:65` [有] |
+| `link_confirm` | 设置页开关 [建] → `setting-service.set` [改] | `websiteConfig` [改]→`SafeMailRenderer` [改];分享邮件列表响应 `share-api.js` [改]→分享页 [改] |
+| `/link#url` | `srcdoc.js` [改] | `views/link/index.vue` [建] |
+| 视图偏好 | 工具栏 [建] → `ui` store [改] | `all-email/index.vue` [改] |
+| 建邮箱 | 全部邮件按钮 [建] | `AddAccountDialog` [抽] → `/account/add` [有] → 账号列表 [改] |
+
+最终落点:浏览器里的列表/分栏/弹窗。真实跑通:`node tests/e2e/run.mjs` 新增用例(注入真实 MIME 收信 → 列表复制 → 读剪贴板;点正文链接 → 弹窗;关闭同源模拟 Safari → 确认页)。
+
+| 移除或收窄的行为 | 现有消费者 | 处置 |
+|---|---|---|
+| sandbox 不含 `allow-same-origin` | `srcdoc.spec.js:16-21`、`safe-mail/index.spec.js:50`、`harness.html`、AC-SEC-09 | 甲:改断言为「永不含 allow-scripts」并由 ADR 说明;新增脚本不执行的 e2e |
+| 非白名单协议 href 被移除 | 无合法消费者(现状点了也无效) | 接受 |
+| 添加邮箱弹窗位置 | `layout/account/index.vue` | 迁移,行为不变 |
+| 分享列表整行 `<button>` | `share/index.spec.js`、e2e `visitor-*` | 保留 `data-share-mail` 在主按钮上 |
+
+**改动面清单**
+
+| site | 角色 | 工作包 |
+|---|---|---|
+| `mail-worker/src/service/ai-service.js` · `otp-lexicon.js`(新) · `utils/email-utils.js` | 写侧 | W1 |
+| `mail-worker/src/{init/init.js,entity/setting.js,const/constant.js,const/entity-const.js,service/setting-service.js,api/share-api.js}` | 契约 | W1 |
+| `mail-vue/src/components/safe-mail/*` · `components/link-confirm/*`(新) · `views/link/index.vue`(新) · `utils/mail-marks.js`(新) · `router/index.js` · `init/init.js` | 展示基底 | W2 |
+| `mail-vue/src/views/share/*` | 消费者 | W2 |
+| `mail-vue/src/views/content/index.vue` · `components/mail-detail/*`(新) · `components/email-scroll/index.vue` · `views/all-email/index.vue` · `store/ui.js` | 消费者 | W3 |
+| `mail-vue/src/layout/{account,main}/index.vue` · `components/account-add/*`(新) · `utils/random-prefix.js`(新) | 消费者 | W3 |
+| `mail-vue/src/views/sys-setting/index.vue` · `i18n/{zh,en}.js` | 入口 | 主 AI(共享文件) |
+| `tests/e2e/specs/*` | 验证 | 主 AI |
+
+### 🧪 4. 测试边界(先红)
+
+W1:
+- 多语言表格用例:上述 27 个正例全部命中正确值;8 个以上反例全部为空(订单/电话/邮编/年份/促销码/新闻数字/金额/快递单号)。
+- `keeps receiving mail when the lexicon throws`;超长正文(200KB)识别 < 50ms。
+- `link_confirm` 迁移重复执行幂等;`set` 拒绝 2/'0'/null;`websiteConfig` 与分享邮件列表响应都下发。
+
+W2:
+- `sandbox never contains allow-scripts`;`javascript:/data:` 被剥离;`<base>` 被移除;开启确认时正文内不存在任何直达外链(`a`、`area`、SVG `a`、嵌套 iframe;含大小写、无引号、换行、HTML 实体编码的 href);e2e 钉住 meta refresh 与表单仍被挡。
+- 高亮不改变 `textContent`;跳过链接内文本;异常保留原文。
+- 确认页:非 http(s) 拒绝、不自动跳转、匿名可开。
+- 分享页:`linkConfirm` 缺失按需要确认;**刷新页面(仅本地会话恢复)后链接仍需确认**;列表复制不改变当前选中;chunk 隔离仍绿。
+
+W3:
+- 有效模式推导表(宽×高×偏好);行高与 CSS 紧凑态一致;未传 `compact` 的列表快照不变。
+- 连按 ↓ 时乱序响应只显示最后一封;删除当前邮件清空分栏;输入框/对话框/写信窗内空格不触发。
+- 分栏内删除/关闭不触发 `router.back()`;路由页行为不变(`content/index.spec.js` 全绿)。
+- 建邮箱:只有一个弹窗实例;连点两次只提交一次;无权限不显示;随机前缀满足最小长度且字母开头。
+
+混沌场景:快速连点复制/连按空格(以最后一次为准);切换账号时分栏打开(清空);详情加载失败(分栏内可重试,不跳走);浏览器禁用剪贴板(降级为手动选中);推送新邮件插入列表顶部(按 ID 高亮,不错位)。
+
+### 🛡️ 5. 防腐层与登记
+
+第三方 SDK:无新增依赖。登记:路由 `/link` ✅ · 权限(复用 `account:add`、`all-email:*`)✅ · i18n 中英 ✅ · 设置项 ✅ · 迁移注册到 `dbInit.init` ✅ · `_headers` 为 `/link` 加 `no-store`/`no-referrer` ✅。
+
+**交付与部署**:GitHub Actions 无额度 → 不走 PR/CI 门;门 = 本地前端 + 后端 + e2e 全绿 + 一次 Codex 代码评审无 critical。注意 `.github/workflows/deploy-cloudflare.yml` 在推送 main 且改到 `mail-vue/**`、`mail-worker/**` 时会触发自动部署:历史运行全部失败,但额度恢复后会真的部署。所以推送提交信息带 `[skip ci]`,保证「部署前先问用户」成立。
+部署(**单独征得同意后**):`wrangler d1 export` 备份 → `pnpm exec wrangler deploy --config wrangler.prod.toml` → 打开首页触发迁移 → 核对 `link_confirm` 列与登录/列表/分享冒烟。前端与 Worker 是**同一部署单元**:`wrangler.prod.toml` 的 `[build]` 构建前端到 `mail-worker/dist`(`.env.release` `VITE_OUT_DIR`),`[assets] directory=./dist` 随 Worker 版本一起上传(含 `/link` 与 `_headers`)。回滚:`wrangler rollback` 连同静态资源一起回到旧版本;新增列对旧版本无害。真实 iPhone 验收由用户在部署后做一次(本机无 iOS 设备,e2e 只能模拟)。
+
+## 任务清单
+
+- [ ] T-0 主 AI:D1–D3 落卡 + ADR(甲)+ 共享骨架(i18n 键、设置字段契约、路由)
+- [ ] T-1 W1 识别规则与多语言词表
+- [ ] T-2 W1 `link_confirm` 迁移/设置/下发
+- [ ] T-3 W2 正文渲染:高亮、点击复制、链接改写与拦截、确认页
+- [ ] T-4 W2 分享页适配
+- [ ] T-5 W3 `MailDetail` 抽取 + 分栏 + 自适应 + 紧凑列表
+- [ ] T-6 W3 键盘与空格预览
+- [ ] T-7 W3 快捷建邮箱
+- [ ] T-8 主 AI:设置页开关、e2e、真实浏览器验收(桌面/窄窗/手机宽度)
+- [ ] T-9 Codex 代码评审 → 修复 → 提交并推送
+- [ ] T-10 征得用户同意 → 备份 → 部署 → 线上冒烟
+
+顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
+
+## Update Log
+
+- 2026-12-29 调查完成并成卡。基线:前端 386 tests 全过;规则 8/27 命中、2/5 误报;后端 899 tests 全过;生产 `ai_code=1`(关闭),3816 封收件识别数 0。
+- 2026-12-29 R1(codex,NEEDS_CHANGES,P0=0 P1=4,`…review1.codex.md`):
+  - R1 · A1 缺字段按关闭 -> adopted(真实触发:访客刷新分享页走本地会话恢复,拿不到 session 配置;改由邮件列表响应下发 + 缺失按需确认)
+  - R1 · A2 非锚点导航 -> adopted 部分(实测 SVG a / area / 同源下嵌套 iframe 可跳,纳入改写与移除;meta refresh、表单已被 sandbox 挡住,不加防护只钉测试)
+  - R1 · A3 「其他列表零影响」自相矛盾 -> adopted(补生效范围表)
+  - R1 · A4 前端部署归属不明 -> rejected(同一部署单元,证据 `wrangler.prod.toml [build]/[assets]`、`.env.release`;仅把事实写明)
+- 2026-12-29 用户批准全部推荐项,开工。ADR 落 `docs/architecture/ADR-mail-body-frame-same-origin.md`。W3 改为与 W1/W2 并行:三包文件不重叠,`SafeMailRenderer` 接口由主 AI 先定(props `code`、`linkConfirm`;emits `copy-value`、`frame-key`)。

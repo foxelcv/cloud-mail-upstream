@@ -255,7 +255,7 @@ Verified once by：在一个全新的浏览器上下文（无 localStorage、无
 - [AC-SEC-06] {status: deprecated, by: R2+用户收缩} ~~THE SafeMailRenderer SHALL 在 URL 规范化后仅允许 `http`、`https`、`mailto` 协议。~~
 - [AC-SEC-07] THE SafeMailRenderer SHALL 为 iframe 内外部链接设置 `target="_blank"` 与 `rel="noopener noreferrer"`。
 - [AC-SEC-08] {status: deprecated, by: R2+用户收缩} ~~THE SafeMailRenderer SHALL 默认阻断远程图片加载。~~（原样展示邮件 HTML，含远程资源）
-- [AC-SEC-09] THE SafeMailRenderer SHALL 在 `sandbox` **不含** `allow-scripts` 与 `allow-same-origin` 的 iframe 中渲染 HTML。
+- [AC-SEC-09] THE SafeMailRenderer SHALL 在 `sandbox` **不含** `allow-scripts` 的 iframe 中渲染 HTML(原「亦不含 `allow-same-origin`」由 `docs/architecture/ADR-mail-body-frame-same-origin.md` 取代)。
 - [AC-SEC-10] THE SafeMailRenderer SHALL 被登录态邮件详情与分享页共同使用；登录态详情页 SHALL 替换现有 `shadow-html` 裸写入路径。
 - [AC-SEC-11] {status: deprecated, by: R2+用户收缩} ~~THE ShareMailService SHALL NOT 在响应中返回附件元数据或附件访问地址。~~（用户 R2 裁决：本期提供附件；R3 改受控端点 AC-SEC-20/21）
 - [AC-SEC-12] {status: deprecated, by: R2+用户收缩} ~~THE SafeMailRenderer SHALL 对内联 `style` 属性做属性级白名单过滤。~~
