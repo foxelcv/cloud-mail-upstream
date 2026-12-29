@@ -52,6 +52,7 @@
             <Icon icon="ion:add-outline" width="22" height="22"/>
           </button>
         </ActionTip>
+        <span class="key-hint">{{ t(viewMode === 'page' ? 'mailKeyHintPage' : 'mailKeyHintSplit') }}</span>
       </template>
     </emailScroll>
       </div>
@@ -59,7 +60,7 @@
         <SplitHandle :direction="viewMode" :ratio="ratio" :label="t('mailPaneResize')"
                      @update:ratio="setRatio"/>
         <div class="pane-area">
-          <MailDetail v-if="openEmail" :key="openEmail.emailId" :summary="openEmail" :source="PANE_SOURCE" embedded
+          <MailDetail v-if="openEmail" ref="detailRef" :key="openEmail.emailId" :summary="openEmail" :source="PANE_SOURCE" embedded
                       @close="closeMail" @removed="onRemoved" @open-page="openPage(openEmail)" @frame-key="onFrameKey"/>
           <div v-else class="pane-empty">{{ t('mailPaneEmpty') }}</div>
         </div>
@@ -69,7 +70,7 @@
                width="min(1000px, 92%)" :fullscreen="smallScreen" :show-close="false" :close-on-press-escape="false"
                destroy-on-close @update:model-value="value => value || closeMail()" @opened="previewRef?.focus()">
       <div ref="previewRef" class="preview-body" tabindex="-1">
-        <MailDetail v-if="viewMode === 'page' && openEmail" :key="openEmail.emailId" :summary="openEmail"
+        <MailDetail v-if="viewMode === 'page' && openEmail" ref="detailRef" :key="openEmail.emailId" :summary="openEmail"
                     :source="PANE_SOURCE" embedded @close="closeMail" @removed="onRemoved"
                     @open-page="openPage(openEmail)" @frame-key="onFrameKey"/>
       </div>
@@ -335,21 +336,43 @@ function closeMail() {
   openEmail.value = null
 }
 
-function toggleCurrent() {
+const detailRef = ref(null)
+
+// 空格连读(Outlook「单键阅读」/ Thunderbird):没有打开的邮件时打开当前行;
+// 有就翻一页,读到底切到下一封。Shift+空格往上翻,到顶不动。
+function readOn(event) {
+  const direction = event?.shiftKey ? -1 : 1
   const item = findItem(activeId.value)
-  if (!item) return false
-  if (openEmail.value && (moveTimer || openEmail.value.emailId === item.emailId)) closeMail()
-  else showMail(item)
+  if (!openEmail.value) {
+    if (!item || direction < 0) return false
+    return showMail(item)
+  }
+  // 方向键刚换了行、详情还没跟上:先把当前行显示出来,这一下不算翻页。
+  if (moveTimer) return showMail(item ?? openEmail.value)
+  const result = detailRef.value?.pageScroll?.(direction)
+  if (result === 'end' && direction > 0) readNext()
+}
+
+function readNext() {
+  const items = listItems.value
+  const index = items.findIndex(item => item.emailId === openEmail.value?.emailId)
+  if (index < 0 || index + 1 >= items.length) return
+  moveTo(index + 1)
+  showMail(items[index + 1])
+}
+
+function moveTo(index) {
+  const items = listItems.value
+  activeId.value = items[index].emailId
+  sysEmailScroll.value.scrollToId(activeId.value)
+  if (index >= items.length - 5) sysEmailScroll.value.loadMore()
 }
 
 function move(step) {
   const items = listItems.value
   if (!items.length) return false
   const index = items.findIndex(item => item.emailId === activeId.value)
-  const next = index < 0 ? 0 : Math.min(items.length - 1, Math.max(0, index + step))
-  activeId.value = items[next].emailId
-  sysEmailScroll.value.scrollToId(activeId.value)
-  if (next >= items.length - 5) sysEmailScroll.value.loadMore()
+  moveTo(index < 0 ? 0 : Math.min(items.length - 1, Math.max(0, index + step)))
   if (!openEmail.value) return
   cancelMove()
   moveTimer = setTimeout(() => {
@@ -361,7 +384,7 @@ function move(step) {
 const previewRef = ref(null)
 const smallScreen = useMediaQuery('(max-width: 767px)')
 const onFrameKey = useMailKeyboard({
-  ' ': toggleCurrent,
+  ' ': readOn,
   ArrowUp: () => move(-1),
   ArrowDown: () => move(1),
   Enter: () => {
@@ -579,6 +602,18 @@ async function pullLatest() {
 
 .view-trigger {
   display: inline-flex;
+}
+
+// 键盘提示只给有鼠标的宽屏;触屏和窄窗用不上,还会挤占工具栏。
+.key-hint {
+  display: none;
+  font-size: 12px;
+  color: var(--secondary-text-color);
+  white-space: nowrap;
+
+  @media (hover: hover) and (min-width: 1280px) {
+    display: inline;
+  }
 }
 
 .tool-button {

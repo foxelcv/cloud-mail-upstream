@@ -43,6 +43,7 @@
     <pre v-if="showText" class="safe-mail-text"><template v-for="(part, index) in textParts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer" @click="onTextLink($event, part)" @auxclick="onTextLink($event, part)">{{ part.text }}</a><mark v-else-if="part.kind === 'code' || part.kind === 'address'" :data-mail-copy="part.kind" role="button" tabindex="0" :title="titles[part.kind]" @click="emitCopy(part.kind, part.value)" @keydown.enter.prevent="emitCopy(part.kind, part.value)" @keydown.space.prevent="emitCopy(part.kind, part.value)">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></pre>
     <iframe
       v-else-if="showIframe"
+      ref="frameRef"
       :key="code"
       class="safe-mail-frame"
       :style="{ height: frameHeight }"
@@ -105,6 +106,9 @@ const { t, te, locale } = useI18n()
 const mode = ref('text')
 const expanded = ref(false)
 const frameError = ref(false)
+const frameRef = ref(null)
+// 正文框 load 之前它的文档还是空的,宿主翻页会误判「已到底」。
+const frameReady = ref(false)
 const srcdocSupported = ref(supportsSrcdoc())
 const frameHeight = computed(() => (
   expanded.value ? EXPANDED_FRAME_HEIGHT : props.height
@@ -273,11 +277,28 @@ function onFrameKeydown(event) {
 function onFrameLoad(event) {
   const doc = event.target.contentDocument
   if (!doc) return
+  frameReady.value = true
   highlightDocument(doc, props.code, titles.value)
   doc.addEventListener('click', onFrameClick)
   doc.addEventListener('auxclick', onFrameClick)
   doc.addEventListener('keydown', onFrameKeydown)
 }
+
+watch(() => [built.value, props.code], () => {
+  frameReady.value = false
+})
+
+// 给宿主的空格连读用:null = 没有正文框(纯文本);'pending' = 正文框还没加载完。
+// 框是 allow-same-origin,宿主可以直接读写它的滚动位置(框内仍然不能跑脚本)。
+function frameScroller() {
+  if (!showIframe.value) return null
+  const element = frameRef.value
+  const doc = frameReady.value && element?.contentDocument
+  if (!doc) return 'pending'
+  return { element, scroller: doc.scrollingElement || doc.documentElement }
+}
+
+defineExpose({ frameScroller })
 
 function toggleExpanded() {
   expanded.value = !expanded.value

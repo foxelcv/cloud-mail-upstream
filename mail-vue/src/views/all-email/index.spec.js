@@ -58,11 +58,21 @@ vi.mock('@/components/email-scroll/index.vue', async () => {
         }
     }
 })
+// pageScroll 的结果由用例设定;calls 记录哪封信、哪个方向。
+const detail = vi.hoisted(() => ({ result: 'end', calls: [] }))
 vi.mock('@/components/mail-detail/index.vue', () => ({
     default: {
         name: 'MailDetail',
         props: ['summary', 'source', 'embedded'],
         emits: ['close', 'removed', 'open-page', 'frame-key'],
+        setup(props, { expose }) {
+            expose({
+                pageScroll: direction => {
+                    detail.calls.push([props.summary.emailId, direction])
+                    return detail.result
+                }
+            })
+        },
         template: '<div class="detail-stub">{{ summary.subject }}</div>'
     }
 }))
@@ -100,6 +110,8 @@ const pane = () => wrapper.find('.pane-area .detail-stub')
 
 beforeEach(() => {
     vi.clearAllMocks()
+    detail.result = 'end'
+    detail.calls = []
     if (size.width) {
         size.width.value = 1400
         size.height.value = 800
@@ -242,17 +254,71 @@ describe('all-email keyboard', () => {
         expect(overlay().text()).toBe('S2')
     })
 
-    it('Space toggles the preview overlay for the current row in page mode', async () => {
+    it('Space opens the preview for the current row, then pages and reads on to the next mail', async () => {
         await mountAt(2)
         expect(activeId()).toBe(2)
         expect(key(' ').defaultPrevented).toBe(true)
         await tick()
         expect(overlay().text()).toBe('S2')
         expect(wrapper.findAllComponents({ name: 'MailDetail' })).toHaveLength(1)
+        expect(detail.calls).toEqual([])
+
+        detail.result = 'scrolled'
+        expect(key(' ').defaultPrevented).toBe(true)
+        await tick()
+        expect(overlay().text()).toBe('S2')
+        expect(detail.calls).toEqual([[2, 1]])
+
+        detail.result = 'end'
         key(' ')
         await tick()
-        expect(overlay().exists()).toBe(false)
+        expect(overlay().text()).toBe('S3')
+        expect(activeId()).toBe(3)
+        expect(list.scrollToId).toHaveBeenLastCalledWith(3)
         expect(push).not.toHaveBeenCalled()
+    })
+
+    it('Space at the end of the last mail stays put; a loading body is not skipped', async () => {
+        await mountAt(3)
+        key(' ')
+        await tick()
+        key(' ')
+        await tick()
+        expect(overlay().text()).toBe('S3')
+        expect(activeId()).toBe(3)
+
+        key('Escape')
+        await tick()
+        key('ArrowUp')
+        key(' ')
+        await tick()
+        detail.result = 'busy'
+        key(' ')
+        await tick()
+        expect(overlay().text()).toBe('S2')
+    })
+
+    it('Shift+Space pages up and never moves to another mail', async () => {
+        await mountAt(2)
+        key(' ')
+        await tick()
+        expect(key(' ', { shiftKey: true }).defaultPrevented).toBe(true)
+        await tick()
+        expect(detail.calls).toEqual([[2, -1]])
+        expect(overlay().text()).toBe('S2')
+        expect(activeId()).toBe(2)
+    })
+
+    it('Space while an arrow move is pending shows that mail at once', async () => {
+        await mountAt(1)
+        key(' ')
+        await tick()
+        key('ArrowDown')
+        await tick(30)
+        key(' ')
+        await tick()
+        expect(overlay().text()).toBe('S2')
+        expect(detail.calls).toEqual([])
     })
 
     it('arrows move the highlight at once and load only the mail they stop on', async () => {
@@ -274,7 +340,7 @@ describe('all-email keyboard', () => {
         expect(overlay().text()).toBe('S2')
     })
 
-    it('Space in a split closes and reopens the pane; Enter opens the page; Escape closes', async () => {
+    it('Space in a split opens the current row and reads on; Enter opens the page; Escape closes', async () => {
         await mountAt(2, 'right')
         expect(pane().exists()).toBe(false)
         key(' ')
@@ -282,8 +348,12 @@ describe('all-email keyboard', () => {
         expect(pane().text()).toBe('S2')
         key(' ')
         await tick()
-        expect(pane().exists()).toBe(false)
-        key(' ')
+        expect(pane().text()).toBe('S3')
+        expect(activeId()).toBe(3)
+        wrapper.findComponent({ name: 'MailDetail' }).vm.$emit('frame-key', { key: ' ', shiftKey: true, repeat: false })
+        await tick()
+        expect(detail.calls).toEqual([[2, 1], [3, -1]])
+        await row(2).trigger('click')
         await tick()
         key('Escape')
         await tick()

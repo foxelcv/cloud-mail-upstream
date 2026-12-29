@@ -1,11 +1,11 @@
 import {onActivated, onDeactivated, onMounted, onUnmounted} from 'vue'
 import {allowMailKey} from '@/utils/keyboard-guard.js'
 
-// handlers 按 key 取处理函数;返回 false 表示没用上这个键,保留浏览器默认行为。
+// handlers 按 key 取处理函数(收到事件,可读 shiftKey);返回 false 表示没用上这个键,保留浏览器默认行为。
 export function useMailKeyboard(handlers, ownLayer) {
     function onKeydown(event) {
         if (!allowMailKey(event, ownLayer.value)) return
-        if (handlers[event.key]?.() !== false) event.preventDefault?.()
+        if (handlers[event.key]?.(event) !== false) event.preventDefault?.()
     }
 
     const listen = () => window.addEventListener('keydown', onKeydown)

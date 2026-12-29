@@ -200,6 +200,21 @@ W3:
 **交付与部署**:GitHub Actions 无额度 → 不走 PR/CI 门;门 = 本地前端 + 后端 + e2e 全绿 + 一次 Codex 代码评审无 critical。注意 `.github/workflows/deploy-cloudflare.yml` 在推送 main 且改到 `mail-vue/**`、`mail-worker/**` 时会触发自动部署:历史运行全部失败,但额度恢复后会真的部署。所以推送提交信息带 `[skip ci]`,保证「部署前先问用户」成立。
 部署(**单独征得同意后**):`wrangler d1 export` 备份 → `pnpm exec wrangler deploy --config wrangler.prod.toml` → 打开首页触发迁移 → 核对 `link_confirm` 列与登录/列表/分享冒烟。前端与 Worker 是**同一部署单元**:`wrangler.prod.toml` 的 `[build]` 构建前端到 `mail-worker/dist`(`.env.release` `VITE_OUT_DIR`),`[assets] directory=./dist` 随 Worker 版本一起上传(含 `/link` 与 `_headers`)。回滚:`wrangler rollback` 连同静态资源一起回到旧版本;新增列对旧版本无害。真实 iPhone 验收由用户在部署后做一次(本机无 iOS 设备,e2e 只能模拟)。
 
+## 增补 A · 空格连读(2026-12-29,上线后用户反馈)
+
+**问题(用户原话)**:「空格展开的时候我就得把鼠标先点击一次,但是点击一次它已经打开了这封邮件,那我还为什么要点击空格?」核实:分栏模式下点击已在分栏打开,空格只剩「收起/再开」;独立页模式下 ↓ 可不点击选中首封(`views/all-email/index.vue:348`),但界面无提示。
+
+**成功状态**:NOT「空格切换预览开合」,BUT 管理员在全部邮件里一直按空格就能把邮件读完:长邮件逐页往下翻,翻到底自动切到下一封;Shift+空格往上翻;独立页模式不必先点击,↓ 选中后空格即预览。must not happen:正文还没加载完就被连按跳过;别的列表 / 路由详情页的键位变化;输入框、对话框里的空格被吞。source:用户原话 + 用户批准的三条建议(Outlook「单键阅读」、Thunderbird「Space 翻页到底跳下一封」为参照;不做「单击选中、双击打开」)。
+
+**设计**:
+- 翻页判定抽成纯函数 `utils/mail-page-scroll.js` `planPageStep(outer, frame, direction)`:外层滚动区(详情 `el-scrollbar`)与正文框(同源 iframe 的 `scrollingElement`)两级;向下时先把外层滚到正文框底边可见,再翻正文框,正文框到底再翻外层(附件区),都到底返回 null。向上对称。
+- `SafeMailRenderer` 暴露 `frameScroller()`;`MailDetail` 暴露 `pageScroll(direction)` → `'scrolled' | 'end' | 'busy'`(正文未加载完 = busy,吞键不跳)。
+- 全部邮件:空格 = 有打开的邮件时翻页,`end` 时 `move(1)` 并立即显示;无打开邮件时打开当前行(独立页=浮层,分栏=分栏)。Shift+空格到顶不动。方向键 120ms 防抖中按空格 = 立即显示当前行。Esc 关闭不变。
+- `keyboard-guard`:Shift 只对空格放行。提示文案:浮层页脚与列表工具栏(仅宽屏、有悬停的指针)。
+- 不做:翻到底跳「下一封未读」(管理员视角已读未读意义不大);长按空格连续翻页(repeat 仍忽略,避免一路跳过)。
+
+**测试边界(先红)**:`planPageStep` 表格用例(两级各自到底/未到底、正文框在视口下方、向上);全部邮件:空格翻页不换信、`end` 换下一封、`busy` 不换、Shift+空格到顶不动、无打开邮件时空格打开当前行、防抖中空格立即显示;`keyboard-guard` Shift+空格放行、Shift+↓ 拒绝;e2e:右侧分栏长邮件按空格正文框 scrollTop 增加,继续按切到下一封;独立页 ↓ + 空格出浮层。
+
 ## 任务清单
 
 - [x] T-0 主 AI:D1–D3 落卡 + ADR(甲)+ 共享骨架(i18n 键、设置字段契约、路由)
@@ -226,6 +241,13 @@ W3:
   **Evidence**: 备份 `F:\Email\cloud-mail-backups\d1-backup-20261229-232023.sql`(80MB,email 3816 行;放仓库外,因 `.gitignore:46` 不忽略归档目录) · 部署版本 `0448d5ce`(回滚目标 `0549bf38`),绑定 db/kv/ai/ws/限流齐全 · D1 `link_confirm=1`、`ai_code=2` · KV 缓存 `aiCode:2 linkConfirm:1 version 309+fork.2` · `/` `/login` `/all-email` `/link` 200,`/link` no-store + no-referrer,未知分享 404,登录接口正常 · 真实 iPhone 验收待用户
 
 顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
+
+- [x] T-11 增补 A:`planPageStep` + `MailDetail.pageScroll` + 全部邮件空格连读 + 键位放行 + 提示文案
+  **Evidence**: files `utils/mail-page-scroll.js`(新)、`components/mail-detail/index.vue`、`components/safe-mail/index.vue`、`views/all-email/index.vue`、`utils/keyboard-guard.js`、`composables/useMailKeyboard.js`、i18n · 变体扫描:`useMailKeyboard` 仅全部邮件使用,`toggleCurrent` 无残留 · commit pending
+- [x] T-12 增补 A:单测 + e2e(真实 Chrome)
+  **Evidence**: mail-vue vitest 562 passed(新增 23,先红后绿);工作台 e2e 8 passed(Chrome 159),含长邮件分栏翻页 / Shift+空格上翻 / 到底切下一封;短邮件一下切下一封(加 `TAIL_SLACK` 前 2 下、加后 1 下,唯一变量翻转)
+- [ ] T-13 增补 A:Codex 代码评审 → 修复 → 推送([skip ci])
+- [ ] T-14 增补 A:备份 → 部署 → 线上冒烟
 
 ## Update Log
 
@@ -255,3 +277,4 @@ W3:
   - R2-2 改裁决:我改结论 · 新证据:R3-2 复现说明小写格在普通英文里产生误报。改为「挨着小写格的逐格串整串放弃」→ 为空,不存残码;区分大小写的逐格码未见实际样本。
   - 修法:格只收 [A-Z0-9];换行格须后接行尾(可带句末标点)或下一格(`lineCellEnd`);`partOfLongerRun` 对逐格串增加任意大小写续格(`SPLIT_TAIL`)和行首小写前格判定。先红 8 例后绿;三个识别测试文件 198 passed;后端全量 EXIT=0(条数日志被 Playwright 清理 test-results 时删掉);工作台 e2e 7 passed;全量 e2e 26/30,4 条为既有 Chrome 404 页对照失败。
 - 2026-12-29 部署(用户批准):`wrangler d1 export` 备份 → `wrangler deploy --config wrangler.prod.toml`(版本 `0448d5ce`)→ 首个请求跑完迁移(`link_confirm` 列存在,值 1 = 关)→ `UPDATE setting SET ai_code = 2`(仅规则,用户 D2 决定)→ 删除 KV `setting:` 让缓存按 D1 重建(与版本升级后的刷新同一路径;`admin` 字段为空是线上未同时配置 admin/password 变量的稳定态,非本次副作用)。回滚:`wrangler rollback 0549bf38`;`ai_code` 改回 1 需同样删 KV 缓存。使用限制:切换链接确认后,其他已打开的标签页刷新一次才生效。
+- 2026-12-29 增补 A(空格连读)实施:用户指出「点击已打开,空格多余」,对照 Outlook 单键阅读 / Thunderbird / Gmail 后用户批准:空格 = 翻页、到底切下一封,Shift+空格上翻,独立页 ↓ 选中后空格预览,不改单击语义。两处在真实浏览器才暴露:① 正文框有最小高度,短邮件下面的空白也要翻 → 量框内实际内容高度,只剩空白算读完(内容高度宁大勿小,避免把浮动/定位内容当空白跳过);② 正文下方 30px 外边距 + 内边距又多出一页 → 外层剩余不到 48px 算读完(附件区一定超过)。

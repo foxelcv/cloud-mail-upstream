@@ -22,7 +22,9 @@ export function allowMailKey(event, ownLayer) {
     const {key, target} = event
     if (!KEYS.includes(key)) return false
     if (event.defaultPrevented || event.isComposing) return false
-    if (event.ctrlKey || event.metaKey || event.altKey || event.shiftKey) return false
+    if (event.ctrlKey || event.metaKey || event.altKey) return false
+    // Shift+空格 = 往上翻一页;别的键带 Shift 是另外的操作(扩选等),不接管。
+    if (event.shiftKey && key !== ' ') return false
     if (key === ' ' && event.repeat) return false
     if (target?.closest?.(TYPING)) return false
     if (key !== 'Escape' && target?.closest?.(CONTROLS)) return false

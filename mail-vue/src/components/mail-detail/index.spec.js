@@ -14,13 +14,23 @@ vi.mock('vue-router', () => ({
     useRoute: () => ({ params: {}, fullPath: '/all-mail' })
 }))
 
-vi.mock('element-plus', () => {
+vi.mock('element-plus', async () => {
+    const { ref } = await import('vue')
     const slotStub = { template: '<div><slot /></div>' }
+    // el-scrollbar 暴露 wrapRef(真正滚动的元素);组件是按需从 element-plus 导入的,替身只能放在这里。
+    const ElScrollbar = {
+        setup(_, { expose }) {
+            const wrap = ref(null)
+            expose({ wrapRef: wrap })
+            return { wrap }
+        },
+        template: '<div ref="wrap"><slot /></div>'
+    }
     return {
         ElMessage: vi.fn(),
         ElMessageBox: { confirm: vi.fn(() => Promise.resolve('confirm')) },
         ElAlert: slotStub,
-        ElScrollbar: slotStub,
+        ElScrollbar,
         ElImageViewer: slotStub,
         ElTag: slotStub,
         ElTooltip: slotStub,
@@ -54,11 +64,24 @@ const { emailMessage, emailDelete } = await import('@/request/email.js')
 const { allEmailDelete } = await import('@/request/all-email.js')
 const { ElMessage } = await import('element-plus')
 
+const frameState = { value: null }
 const SafeMailStub = {
     name: 'SafeMailRenderer',
     props: ['text', 'html', 'defaultMode', 'code', 'linkConfirm', 'forwardKeys'],
     emits: ['copy-value', 'frame-key'],
+    setup(_, { expose }) {
+        expose({ frameScroller: () => frameState.value })
+    },
     template: '<div class="safe-mail-stub">{{ text }}</div>'
+}
+
+function scrollState(element, { clientHeight, scrollHeight, scrollTop = 0, top = 0 }) {
+    let current = scrollTop
+    Object.defineProperty(element, 'clientHeight', { configurable: true, get: () => clientHeight })
+    Object.defineProperty(element, 'scrollHeight', { configurable: true, get: () => scrollHeight })
+    Object.defineProperty(element, 'scrollTop', { configurable: true, get: () => current, set: v => { current = v } })
+    element.getBoundingClientRect = () => ({ top, bottom: top + clientHeight })
+    return element
 }
 
 const allMail = { mailbox: 'all-mail', delType: 'physics', showStar: false, showReply: false, showUnread: false }
@@ -100,6 +123,46 @@ describe('MailDetail', () => {
         setActivePinia(pinia)
         useUserStore().user = { userId: 1, permKeys: ['*'] }
         emailMessage.mockImplementation(async id => detailOf(id))
+    })
+
+    describe('pageScroll', () => {
+        beforeEach(() => { frameState.value = null })
+        const outerWrap = wrapper => wrapper.find('.scrollbar').element
+
+        it('is busy while the body is still loading', async () => {
+            const pending = deferred()
+            emailMessage.mockImplementation(() => pending.promise)
+            const wrapper = mountDetail()
+            expect(wrapper.vm.pageScroll(1)).toBe('busy')
+            pending.resolve(detailOf(1))
+            await flushPromises()
+            frameState.value = 'pending'
+            expect(wrapper.vm.pageScroll(1)).toBe('busy')
+        })
+
+        it('pages the detail area and reports the end', async () => {
+            const wrapper = mountDetail()
+            await flushPromises()
+            const wrap = scrollState(outerWrap(wrapper), { clientHeight: 500, scrollHeight: 1500 })
+            expect(wrapper.vm.pageScroll(1)).toBe('scrolled')
+            expect(wrap.scrollTop).toBe(450)
+            wrap.scrollTop = 1000
+            expect(wrapper.vm.pageScroll(1)).toBe('end')
+            expect(wrapper.vm.pageScroll(-1)).toBe('scrolled')
+            expect(wrap.scrollTop).toBe(550)
+        })
+
+        it('pages inside the mail frame once it is in view', async () => {
+            const wrapper = mountDetail()
+            await flushPromises()
+            const wrap = scrollState(outerWrap(wrapper), { clientHeight: 500, scrollHeight: 1500 })
+            const element = scrollState(document.createElement('iframe'), { clientHeight: 400, scrollHeight: 400, top: 50 })
+            const scroller = scrollState(document.createElement('div'), { clientHeight: 400, scrollHeight: 2000 })
+            frameState.value = { element, scroller }
+            expect(wrapper.vm.pageScroll(1)).toBe('scrolled')
+            expect(scroller.scrollTop).toBe(360)
+            expect(wrap.scrollTop).toBe(0)
+        })
     })
 
     it('drops a stale response: the last selection wins', async () => {

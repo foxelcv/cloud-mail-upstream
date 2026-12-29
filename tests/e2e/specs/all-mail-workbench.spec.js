@@ -30,6 +30,16 @@ async function chooseView(page, name) {
 }
 
 const clipboard = (page) => page.evaluate(() => navigator.clipboard.readText())
+
+// 一直按空格,直到详情换成期望的那封;返回按了几下。
+async function spaceUntil(page, codeValue, expected, max) {
+	for (let presses = 1; presses <= max; presses++) {
+		await page.keyboard.press('Space')
+		await page.waitForTimeout(200)
+		if ((await codeValue.textContent())?.trim() === expected) return presses
+	}
+	throw new Error(`still not ${expected} after ${max} presses`)
+}
 const row = (page, subject) => page.locator('.email-row').filter({ hasText: subject })
 
 async function seedMails(world, tag) {
@@ -77,7 +87,7 @@ test('right pane reads several mails without leaving the list, and narrows grace
 	await shot(page, '05-bottom-pane')
 })
 
-test('Space previews the selected mail, arrows move on, Escape closes, Enter opens the page', async ({ page, world }) => {
+test('Space previews the selected mail, reads on to the next one, arrows move, Escape closes, Enter opens the page', async ({ page, world }) => {
 	const tag = `space-${Date.now()}`
 	await seedMails(world, tag)
 	await page.setViewportSize({ width: 1440, height: 900 })
@@ -90,8 +100,8 @@ test('Space previews the selected mail, arrows move on, Escape closes, Enter ope
 	await expect(dialog.locator('.code-value')).toHaveText('555666')
 	await expect(checkbox).toHaveClass(/is-checked/)
 	await shot(page, '06-space-preview')
-	await page.keyboard.press('ArrowDown')
-	await expect(dialog.locator('.code-value')).toHaveText('333444')
+	// 短邮件下面只是正文框的空白:一下空格就该到下一封。
+	expect(await spaceUntil(page, dialog.locator('.code-value'), '333444', 4)).toBe(1)
 
 	// 焦点进到正文框里,按键仍然有效。
 	await dialog.frameLocator('iframe').locator('h2').click()
@@ -103,6 +113,37 @@ test('Space previews the selected mail, arrows move on, Escape closes, Enter ope
 	await page.keyboard.press('Enter')
 	await expect(page).toHaveURL(/\/all-mail\/messages$/)
 	await expect(page.locator('.email-title')).toHaveText(`${tag}-one`)
+})
+
+test('Space reads a long mail page by page in the pane, then moves to the next mail', async ({ page, world }) => {
+	const tag = `read-${Date.now()}`
+	const body = (code, extra = '') => `<h2>Sign in</h2><p>Your verification code is <b>${code}</b>.</p>${extra}`
+	await world.api.injectEmail({ subject: `${tag}-next`, code: '777888', html: body('777888'), withAttachment: false })
+	const paragraphs = Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1} of a long newsletter.</p>`).join('')
+	await world.api.injectEmail({
+		subject: `${tag}-long`, code: '246810', html: body('246810', `${paragraphs}<p id="last">The end.</p>`), withAttachment: false
+	})
+	await page.setViewportSize({ width: 1600, height: 900 })
+	await openAllMail(page, world)
+	await chooseView(page, 'Right of list')
+	await row(page, `${tag}-long`).click()
+	const pane = page.locator('.pane-area')
+	const codeValue = pane.locator('.code-value')
+	await expect(codeValue).toHaveText('246810')
+	await expect(pane.frameLocator('iframe').locator('#last')).toBeAttached()
+
+	const frameTop = () => pane.locator('iframe').evaluate(f => f.contentDocument.scrollingElement.scrollTop)
+	await page.keyboard.press('Space')
+	await page.keyboard.press('Space')
+	await expect.poll(frameTop).toBeGreaterThan(0)
+	await expect(codeValue).toHaveText('246810')
+	await shot(page, '06b-space-paging')
+	const paged = await frameTop()
+	await page.keyboard.press('Shift+Space')
+	await expect.poll(frameTop).toBeLessThan(paged)
+
+	expect(await spaceUntil(page, codeValue, '777888', 30)).toBeGreaterThan(2)
+	await expect(page.locator('.email-row.is-active')).toContainText(`${tag}-next`)
 })
 
 test('code and recipient address copy straight from the list with a toast', async ({ page, world }) => {

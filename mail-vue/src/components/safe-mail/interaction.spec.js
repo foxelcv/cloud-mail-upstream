@@ -141,6 +141,21 @@ describe('frame-key', () => {
     })
 })
 
+describe('frameScroller', () => {
+    it('reports pending until the frame loads, then hands out its scrolling element', async () => {
+        const wrapper = mountMail(HTML)
+        expect(wrapper.vm.frameScroller()).toBe('pending')
+        const doc = await loadFrame(wrapper)
+        const found = wrapper.vm.frameScroller()
+        expect(found.element).toBe(wrapper.get('iframe').element)
+        expect(found.scroller).toBe(doc.scrollingElement || doc.documentElement)
+    })
+
+    it('has no frame in the plain text view', () => {
+        expect(mountMail({ text: 'hello', defaultMode: 'text' }).vm.frameScroller()).toBeNull()
+    })
+})
+
 describe('plain text view', () => {
     const text = 'code 482913\nsee https://ex.test/p?a=<b> mail help@ex.test'
 

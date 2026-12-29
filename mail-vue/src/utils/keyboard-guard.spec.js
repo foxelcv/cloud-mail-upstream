@@ -37,10 +37,19 @@ describe('mail list shortcut guard', () => {
     })
 
     it.each([
-        { isComposing: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true }, { shiftKey: true },
+        { isComposing: true }, { ctrlKey: true }, { metaKey: true }, { altKey: true },
         { repeat: true }, { defaultPrevented: true }
     ])('ignores Space with %j', extra => {
         expect(allowMailKey(press(html('<div data-t></div>'), ' ', extra))).toBe(false)
+    })
+
+    // Shift+空格 = 往上翻一页;其余键带 Shift 是别的操作(如 Shift+↓ 扩选),不接管。
+    it('takes Shift only with Space', () => {
+        const target = html('<div data-t></div>')
+        expect(allowMailKey(press(target, ' ', { shiftKey: true }))).toBe(true)
+        for (const key of ['ArrowUp', 'ArrowDown', 'Enter', 'Escape']) {
+            expect(allowMailKey(press(target, key, { shiftKey: true }))).toBe(false)
+        }
     })
 
     it('allows held arrows', () => {

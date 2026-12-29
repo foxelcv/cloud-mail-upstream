@@ -41,7 +41,7 @@
       </ActionTip>
     </div>
     <div></div>
-    <el-scrollbar class="scrollbar">
+    <el-scrollbar ref="scrollbarRef" class="scrollbar">
       <div class="container">
         <div class="email-title">
           {{ email.subject }}
@@ -78,6 +78,7 @@
           </div>
           <el-scrollbar v-if="detail" class="htm-scrollbar" :class="!email.attList?.length ? 'bottom-distance' : ''">
             <SafeMailRenderer
+              ref="rendererRef"
               class="safe-mail-body"
               default-mode="html"
               :html="formatImage(email.content)"
@@ -154,6 +155,7 @@ import {allEmailDelete} from "@/request/all-email.js";
 import {useUiStore} from "@/store/ui.js";
 import {useI18n} from "vue-i18n";
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
+import {planPageStep} from "@/utils/mail-page-scroll.js";
 const props = defineProps({
   summary: {type: Object, default: null},
   // {mailbox, delType, showStar, showReply, showUnread}
@@ -274,6 +276,40 @@ const addressRows = computed(() => [
 ].filter(row => row.label === 'recipient' || row.addresses.length))
 
 const canDelete = computed(() => hasPerm(props.source.delType === 'physics' ? 'all-email:delete' : 'email:delete'))
+
+const scrollbarRef = ref(null)
+const rendererRef = ref(null)
+
+function scrollState(element, scroller = element) {
+  const {top, bottom} = element.getBoundingClientRect()
+  return {top, bottom, clientHeight: scroller.clientHeight, scrollTop: scroller.scrollTop, scrollHeight: scroller.scrollHeight}
+}
+
+// 正文框内实际内容的高度。宁可偏大:偏小会把没看到的内容当空白,直接跳到下一封。
+// scrollHeight 含溢出的浮动/定位子元素;邮件把 body 设成 100% 高时量不出空白,按没有空白处理。
+function contentHeight(scroller) {
+  const body = scroller.ownerDocument?.body
+  if (!body) return undefined
+  const rect = body.getBoundingClientRect()
+  return Math.ceil(Math.max(body.scrollHeight, rect.height) + Math.max(0, rect.top + scroller.scrollTop))
+}
+
+// 空格连读的一步:'scrolled' 翻了一页;'end' 这个方向读完了;
+// 'busy' 正文还没加载完 —— 宿主吃掉这一下,不能当成「已到底」跳到下一封。
+function pageScroll(direction) {
+  const wrap = scrollbarRef.value?.wrapRef
+  if (!detail.value || !wrap) return 'busy'
+  const found = rendererRef.value?.frameScroller?.() ?? null
+  if (found === 'pending') return 'busy'
+  const frame = found && {...scrollState(found.element, found.scroller), contentHeight: contentHeight(found.scroller)}
+  const plan = planPageStep(scrollState(wrap), frame, direction)
+  if (!plan) return 'end'
+  const target = plan.target === 'frame' ? found.scroller : wrap
+  target.scrollTop += plan.by
+  return 'scrolled'
+}
+
+defineExpose({pageScroll})
 
 function onCopyValue({kind, value}) {
   copyToast(value, kind === 'code' ? 'codeCopied' : 'addressCopied')
