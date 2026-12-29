@@ -136,7 +136,8 @@ function compiledLexicon() {
 	lexicon ||= {
 		strong: compileList(otpLexicon.strong),
 		weak: compileList(otpLexicon.weak),
-		negative: compileList(otpLexicon.negative)
+		negative: compileList(otpLexicon.negative),
+		codeNoun: compileList(otpLexicon.codeNoun)
 	};
 	return lexicon;
 }
@@ -145,8 +146,14 @@ function compiledLexicon() {
 function findAll(folded, patterns) {
 	const found = [];
 	for (const pattern of patterns) {
-		for (const match of folded.matchAll(pattern)) {
-			found.push({ at: match.index, to: match.index + match[0].length });
+		pattern.lastIndex = 0;
+		let last;
+		for (let match = pattern.exec(folded); match; match = pattern.exec(folded)) {
+			const to = match.index + match[0].length;
+			// 重叠的词组并成一段:否则 `votre code` 会吃掉 `code de vérification` 的开头,长词组再也匹配不到。
+			if (last && match.index < last.to) last.to = Math.max(last.to, to);
+			else found.push(last = { at: match.index, to });
+			pattern.lastIndex = match.index + 1;
 		}
 	}
 	return found.sort((a, b) => a.at - b.at);
@@ -218,19 +225,47 @@ function aloneOnLine(text, start, end) {
 	return (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
 }
 
-// 在一段文本内部找最佳候选。主题与正文各自调用一次,**不拼接** —— 拼起来之后主题末尾
-// 紧邻正文开头,主题里的一句「验证码」就会落进正文首个数字的邻域,给它白白背书。
-// 分开扫时,一段文本里的关键词只能服务这段文本自己的候选。
-function scanForCode(input) {
+// 与负向短语重叠的正向词不作数:`error code is` 里的 `code is` 说的是错误码。
+function withoutOverlap(hits, negativeHits) {
+	return hits.filter(hit => {
+		const negative = negativeHits[lowerBound(negativeHits, hit.to) - 1];
+		return !negative || negative.to <= hit.at;
+	});
+}
+
+// 归一化并把三类词各扫一次;一段文本只做一遍,后面的判断都按位置查。
+function prepare(input) {
 	const text = canonical(input).replace(GOOGLE_PREFIX, '  ');
 	const folded = fold(text);
 	const words = compiledLexicon();
-	const strongHits = findAll(folded, words.strong);
-	const weakHits = findAll(folded, words.weak);
-	// 没有任何验证意图的文本不吐码。
-	if (!strongHits.length && !weakHits.length) return null;
 	// `in order to` 是「为了」,不是订单。
 	const negativeHits = findAll(folded.replace(/\bin order to\b/g, m => ' '.repeat(m.length)), words.negative);
+	return {
+		text,
+		folded,
+		negativeHits,
+		strongHits: withoutOverlap(findAll(folded, words.strong), negativeHits),
+		weakHits: withoutOverlap(findAll(folded, words.weak), negativeHits),
+		nounHits: withoutOverlap(findAll(folded, words.codeNoun), negativeHits)
+	};
+}
+
+// 名词与候选直接相连(可夹冒号或系动词),或同一句里名词在前且候选紧跟冒号 / is。
+function labelledByNoun(folded, nounHits, start) {
+	const noun = nounHits[lowerBound(nounHits, start) - 1];
+	if (!noun || noun.to > start || start - noun.to > NEIGHBORHOOD) return false;
+	const gap = folded.slice(noun.to, start);
+	return /^\s*(?:(?:is|lautet|es|est|e|adalah)(?![a-z]))?\s*[:=(]?\s*$/.test(gap)
+		|| (!/[.!?。\n]/.test(gap) && /(?::|\bis)\s*$/.test(gap));
+}
+
+// 在一段文本内部找最佳候选。主题与正文各自调用一次,**不拼接** —— 拼起来之后主题末尾
+// 紧邻正文开头,主题里的一句「验证码」就会落进正文首个数字的邻域,给它白白背书。
+// 分开扫时,一段文本里的关键词只能服务这段文本自己的候选(唯一例外见 `loneBodyCode`)。
+function scanForCode({ text, folded, strongHits, weakHits, nounHits, negativeHits }) {
+	// 没有任何验证意图的文本不吐码。
+	if (!strongHits.length && !weakHits.length) return null;
+	const words = compiledLexicon();
 	let best = null;
 
 	for (const match of text.matchAll(CODE_CANDIDATE)) {
@@ -267,10 +302,8 @@ function scanForCode(input) {
 		if (!isStrong) {
 			// 分组/拆字形态本身就像电话号码,只有强关键词能担保。
 			if (!plain) continue;
-			// 弱关键词撑不起句子里的短数字(「Login to see 1250 jobs」);冒号 / is 之后或独占一行的照认。
-			if (/^\d{1,4}$/.test(chars)
-				&& !/(?::|=|\bis)\s*$/i.test(text.slice(Math.max(0, start - 8), start))
-				&& !aloneOnLine(text, start, end)) continue;
+			// 弱关键词撑不起句子里的串(「Sign in to see 125000 jobs」「flight AB1234」)。
+			if (!aloneOnLine(text, start, end) && !labelledByNoun(folded, nounHits, start)) continue;
 		}
 		// 纯字母码误判面大:要求强关键词写在它前面且很近。
 		if (letters && !(isStrong && strong.to <= start && strong.distance <= STRONG_DISTANCE
@@ -290,6 +323,28 @@ function compareRank(a, b) {
 	return index === -1 ? 0 : a[index] - b[index];
 }
 
+// 窄例外:主题带强关键词、正文附近没有任何关键词时,正文里**唯一**一个独占一行的
+// 含数字串可以认。句子中间的数字仍然不受主题背书;两个以上说明分不清,一个都不取。
+function loneBodyCode({ text, negativeHits }) {
+	const found = [];
+	let start = 0;
+	for (const line of text.split('\n')) {
+		const end = start + line.length;
+		const chars = line.replace(/[- ]/g, '');
+		if (chars.length >= CODE_MIN && chars.length <= CODE_MAX
+			&& /^(?:\d{3} \d{3}|\d{4} \d{4}|[A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?)$/.test(line)
+			&& /\d/.test(chars) && !isYear(chars)) {
+			const previous = negativeHits[lowerBound(negativeHits, start) - 1];
+			if (!previous || start - previous.to > NEIGHBORHOOD) {
+				found.push(line.replace(/ /g, ''));
+				if (found.length > 1) return null;
+			}
+		}
+		start = end + 1;
+	}
+	return found.length ? { value: found[0], confident: false } : null;
+}
+
 /**
  * 确定性验证码提取:关键词邻近打分 → 负向过滤 → 长度 4-8。词表见 `otp-lexicon.js`。
  * 正文与主题**各自独立**扫描后取优:「【某某】验证码 123456」这类把码放进主题的邮件是
@@ -298,14 +353,19 @@ function compareRank(a, b) {
  * @returns {{value: string, confident: boolean}}
  */
 function deterministicCode(body, subject) {
-	const fromBody = scanForCode(body);
-	const fromSubject = scanForCode(subject);
+	const bodyText = prepare(body);
+	const subjectText = prepare(subject);
+	const fromBody = scanForCode(bodyText);
+	const fromSubject = scanForCode(subjectText);
 
 	let best = fromBody;
 	if (!best) {
 		best = fromSubject;
 	} else if (fromSubject && !best.confident && fromSubject.confident) {
 		best = fromSubject;
+	}
+	if (!best && subjectText.strongHits.length) {
+		best = loneBodyCode(bodyText);
 	}
 
 	return best ? { value: best.value, confident: best.confident } : { value: '', confident: false };

@@ -45,7 +45,7 @@ describe('多语言验证码(正例)', () => {
 		['4 位独占一行', 'Enter the code below\n\n4821\n\nThanks', '4821'],
 		['4 位跟在冒号后', 'Please use this code to verify your email: 4821', '4821'],
 		['下一行是别的标签', 'Your code: 482913\nPhone: 5551234', '482913'],
-		['in order to 不是订单', 'Enter 482913 in order to sign in.', '482913'],
+		['in order to 不是订单', 'Enter your code 482913 in order to sign in.', '482913'],
 		['付款 OTP', 'Your OTP for payment of INR 500 is 482913', '482913'],
 		['NFD 重音', 'Tu código de verificación es 482913.'.normalize('NFD'), '482913']
 	])('%s', async (_name, text, expected) => {
