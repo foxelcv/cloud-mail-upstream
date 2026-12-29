@@ -6,19 +6,19 @@ import {
     hasMeaningfulText,
     hasMeaningfulHtml,
     resolveView,
-    rewriteAnchors,
     buildSrcdoc,
     tryBuildSrcdoc,
     isSafeSandbox
 } from './srcdoc.js'
 
 describe('sandbox tokens (AC-SEC-09, AC-SEC-07 popups)', () => {
-    it('omits allow-scripts and allow-same-origin',
+    it('never contains allow-scripts and keeps the frame same-origin',
         () => {
             assert.equal(isSafeSandbox(IFRAME_SANDBOX), true)
             const tokens = IFRAME_SANDBOX.trim().split(/\s+/)
             assert.ok(!tokens.includes('allow-scripts'))
-            assert.ok(!tokens.includes('allow-same-origin'))
+            assert.ok(tokens.includes('allow-same-origin'))
+            assert.equal(isSafeSandbox(`${IFRAME_SANDBOX} allow-scripts`), false)
         })
 
     it('includes allow-popups and allow-popups-to-escape-sandbox',
@@ -118,33 +118,6 @@ describe('resolveView (AC-SEC-01, AC-SEC-24)', () => {
         })
 })
 
-describe('rewriteAnchors (AC-SEC-07)', () => {
-    it('adds target and rel on a bare anchor',
-        () => {
-            const out = rewriteAnchors('<a href="https://ex.test">x</a>')
-            assert.match(out, /target="_blank"/)
-            assert.match(out, /rel="[^"]*noopener[^"]*noreferrer[^"]*"/)
-        })
-
-    it('replaces an existing target and merges rel',
-        () => {
-            const out = rewriteAnchors(
-                '<a href="https://ex.test" target="_self" rel="nofollow">x</a>'
-            )
-            assert.match(out, /target="_blank"/)
-            assert.ok(!out.includes('target="_self"'))
-            assert.match(out, /nofollow/)
-            assert.match(out, /noopener/)
-            assert.match(out, /noreferrer/)
-        })
-
-    it('does not rewrite non-anchor tags',
-        () => {
-            const src = '<abbr title="a">A</abbr><article>x</article>'
-            assert.equal(rewriteAnchors(src), src)
-        })
-})
-
 describe('buildSrcdoc (AC-SEC-15, AC-SEC-16)', () => {
     it('wraps a fragment with CSP script-src none',
         () => {
@@ -190,3 +163,127 @@ describe('meaningful fields',
                 assert.equal(hasMeaningfulHtml('<p>x</p>'), true)
             })
     })
+
+
+const ORIGIN = 'https://mail.test'
+
+function parse(doc) {
+    return new DOMParser().parseFromString(doc, 'text/html')
+}
+
+function linksOf(doc) {
+    return [...parse(doc).querySelectorAll('*')].filter((el) => el.localName === 'a' || el.localName === 'area')
+}
+
+function hrefsOf(el) {
+    return [el.getAttribute('href'), el.getAttributeNS('http://www.w3.org/1999/xlink', 'href')]
+        .filter((value) => value !== null)
+}
+
+const HOSTILE_LINKS = [
+    '<a href="https://evil.test/1">one</a>',
+    '<A HREF=https://evil.test/2>two</A>',
+    '<a\nhref\n=\n"https://evil.test/3">three</a>',
+    '<a href="&#104;ttps&#58;//evil.test/4">four</a>',
+    '<a href=" ht\ttps://evil.test/5 ">five</a>',
+    '<a href="//evil.test/6">six</a>',
+    '<map name="m"><area href="https://evil.test/7" shape="default"></map>',
+    '<svg><a href="https://evil.test/8"><text>eight</text></a></svg>',
+    '<svg><a xlink:href="https://evil.test/9"><text>nine</text></a></svg>',
+    '<svg><a href="https://ok.test"><set attributeName="href" to="https://evil.test/10"/><animate attributeName="xlink:href" values="https://evil.test/11"/>x</a></svg>',
+    '<iframe srcdoc="<a href=https://evil.test/12>x</a>"></iframe>',
+    '<object data="https://evil.test/13"></object><embed src="https://evil.test/14">',
+    '<div><template shadowrootmode="open"><a href="https://evil.test/15">shadow</a></template></div>'
+].join('')
+
+describe('buildSrcdoc link handling', () => {
+    it('leaves no direct external link when confirmation is on', () => {
+        const doc = buildSrcdoc(HOSTILE_LINKS, { linkConfirm: true, origin: ORIGIN })
+        const links = linksOf(doc)
+        assert.equal(links.length, 10)
+        for (const link of links) {
+            for (const href of hrefsOf(link)) {
+                assert.ok(href.startsWith(`${ORIGIN}/link#`), href)
+            }
+            assert.equal(link.getAttribute('target'), '_blank')
+            assert.match(link.getAttribute('rel'), /noopener/)
+            assert.match(link.getAttribute('rel'), /noreferrer/)
+        }
+        assert.equal(parse(doc).querySelectorAll('iframe,frame,object,embed,template,set,animate').length, 0)
+        assert.ok(!doc.includes('evil.test/12'))
+        assert.ok(!doc.includes('evil.test/15'))
+    })
+
+    it('keeps the original address for the host and the visible text as sent', () => {
+        const doc = buildSrcdoc(
+            '<a href="https://ex.test/a?b=1#c" title="t">see <b>here</b></a>',
+            { linkConfirm: true, origin: ORIGIN }
+        )
+        const [link] = linksOf(doc)
+        assert.equal(link.getAttribute('data-safe-link'), 'https://ex.test/a?b=1#c')
+        assert.equal(link.getAttribute('href'), `${ORIGIN}/link#${encodeURIComponent('https://ex.test/a?b=1#c')}`)
+        assert.equal(link.innerHTML, 'see <b>here</b>')
+        assert.equal(link.getAttribute('title'), 't')
+    })
+
+    it('drops host-reserved attributes and click side channels sent by the mail', () => {
+        const doc = buildSrcdoc(
+            '<a data-safe-link="https://good.test" ping="https://t.test" href="mailto:a@ex.test">x</a><mark data-mail-copy="code">1</mark>',
+            { linkConfirm: true, origin: ORIGIN }
+        )
+        assert.ok(!doc.includes('data-safe-link'))
+        assert.ok(!doc.includes('data-mail-copy'))
+        assert.ok(!doc.includes('ping='))
+    })
+
+    it('strips every other protocol and relative addresses in both modes', () => {
+        const html = [
+            '<a href="javascript:alert(1)">1</a>',
+            '<a href="JaVa&#x0A;Script:alert(1)">2</a>',
+            '<a href="data:text/html,x">3</a>',
+            '<a href="file:///c:/x">4</a>',
+            '<a href="vbscript:x">5</a>',
+            '<a href="/inbox">6</a>',
+            '<a href="#top">7</a>',
+            '<svg><a xlink:href="javascript:alert(1)">8</a></svg>'
+        ].join('')
+        for (const linkConfirm of [true, false]) {
+            const links = linksOf(buildSrcdoc(html, { linkConfirm, origin: ORIGIN }))
+            assert.equal(links.length, 8)
+            assert.deepEqual(links.flatMap(hrefsOf), [])
+        }
+    })
+
+    it('keeps mailto and tel, and leaves http links direct when confirmation is off', () => {
+        const doc = buildSrcdoc(
+            '<a href="mailto:a@ex.test">m</a><a href="tel:+100">t</a><a href="https://ex.test/x" target="_self" rel="nofollow">h</a>',
+            { linkConfirm: false, origin: ORIGIN }
+        )
+        const links = linksOf(doc)
+        assert.deepEqual(links.map((el) => el.getAttribute('href')), ['mailto:a@ex.test', 'tel:+100', 'https://ex.test/x'])
+        assert.equal(links[2].getAttribute('target'), '_blank')
+        assert.equal(links[2].getAttribute('rel'), 'nofollow noopener noreferrer')
+        assert.ok(!doc.includes('data-safe-link'))
+    })
+
+    it('removes <base> and keeps doctype, head styles and body attributes', () => {
+        const doc = buildSrcdoc(
+            '<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN" "http://www.w3.org/TR/xhtml1/DTD/xhtml1-transitional.dtd"><html lang="fr"><head><base href="https://evil.test/"><style>.x{color:red}</style></head><body bgcolor="#000000" class="x">hi</body></html>'
+        )
+        assert.ok(doc.startsWith('<!DOCTYPE html PUBLIC "-//W3C//DTD XHTML 1.0 Transitional//EN"'))
+        assert.ok(!/<base/i.test(doc))
+        assert.match(doc, /<style>\.x\{color:red\}<\/style>/)
+        assert.match(doc, /<body bgcolor="#000000" class="x">hi<\/body>/)
+        assert.match(doc, /<html lang="fr">/)
+    })
+
+    it('does not add a doctype to a full document that had none', () => {
+        assert.ok(buildSrcdoc('<html><body>x</body></html>').startsWith('<html>'))
+        assert.ok(buildSrcdoc('<p>x</p>').startsWith('<!DOCTYPE html>'))
+    })
+
+    it('puts the CSP first even when the mail fakes a head inside a comment', () => {
+        const doc = buildSrcdoc('<!-- <head> --><p>x</p>')
+        assert.match(doc, /<head><meta http-equiv="Content-Security-Policy"/)
+    })
+})

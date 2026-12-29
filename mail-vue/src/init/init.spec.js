@@ -50,6 +50,20 @@ describe('anonymous share bootstrap isolation', () => {
         expect(websiteConfig).not.toHaveBeenCalled()
     })
 
+    it('never calls websiteConfig on the link confirm page, signed in or not', async () => {
+        window.history.replaceState(window.history.state, '', '/link#https%3A%2F%2Fex.test')
+        await expect(init()).resolves.toBeUndefined()
+        localStorage.setItem('token', 't')
+        await expect(init()).resolves.toBeUndefined()
+        expect(websiteConfig).not.toHaveBeenCalled()
+        expect(loginUserInfo).not.toHaveBeenCalled()
+    })
+
+    it('does not mistake a mail folder named link for the confirm page', async () => {
+        window.history.replaceState(window.history.state, '', '/folders/link')
+        await expect(init()).rejects.toThrow('websiteConfig down')
+    })
+
     it('still rejects anonymous login startup when websiteConfig fails', async () => {
         window.history.replaceState(window.history.state, '', '/login')
         await expect(init()).rejects.toThrow('websiteConfig down')

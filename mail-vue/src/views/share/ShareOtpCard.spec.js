@@ -146,7 +146,7 @@ describe('ShareOtpCard', () => {
         const wrapper = mountCard({ selected: mail({ link: url }) })
 
         const anchor = wrapper.get('[data-share-link-url]')
-        expect(anchor.attributes('href')).toBe(url)
+        expect(anchor.attributes('href')).toBe(`${window.location.origin}/link#${encodeURIComponent(url)}`)
         expect(anchor.attributes('target')).toBe('_blank')
         const rel = (anchor.attributes('rel') || '').split(/\s+/)
         expect(rel).toContain('noopener')
@@ -207,5 +207,32 @@ describe('ShareOtpCard', () => {
         expect(wrapper.get('[data-share-copy-result]').attributes('data-share-copy-result')).toBe('manual')
         expect(wrapper.get('.share-otp-select').classes()).toContain('is-visible')
         expect(wrapper.get('.share-otp-select').attributes('value') ?? wrapper.get('.share-otp-select').element.value).toBe('482917')
+    })
+})
+
+describe('ShareOtpCard link confirmation', () => {
+    const url = 'https://example.com/verify?token=abc'
+
+    afterEach(() => {
+        while (wrappers.length) {
+            wrappers.pop().unmount()
+        }
+        document.body.innerHTML = ''
+    })
+
+    it.each(['click', 'auxclick'])('asks before following the link on %s', async (type) => {
+        const wrapper = mountCard({ selected: mail({ link: url }) })
+        const event = new MouseEvent(type, { button: type === 'auxclick' ? 1 : 0, bubbles: true, cancelable: true })
+        wrapper.get('[data-share-link-url]').element.dispatchEvent(event)
+        await flushPromises()
+
+        expect(event.defaultPrevented).toBe(true)
+        expect(document.querySelector('[role="dialog"]').textContent).toContain(url)
+    })
+
+    it('links directly when confirmation is off', () => {
+        const wrapper = mountCard({ selected: mail({ link: url }), linkConfirm: false })
+
+        expect(wrapper.get('[data-share-link-url]').attributes('href')).toBe(url)
     })
 })

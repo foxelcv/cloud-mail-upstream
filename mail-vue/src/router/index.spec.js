@@ -70,6 +70,22 @@ describe('share route guard and session lifecycle', () => {
         expect(router.currentRoute.value.params.lid).toBe('lid-upper')
     })
 
+    it('lets an anonymous visitor open /link without becoming an authenticated page', async () => {
+        await go('/link#https%3A%2F%2Fex.test')
+
+        const current = router.currentRoute.value
+        expect(current.name).toBe('link')
+        expect(current.matched).toHaveLength(1)
+        expect(current.hash).not.toBe('')
+    })
+
+    it('keeps /link reachable when a login token exists', async () => {
+        localStorage.setItem('token', 't')
+        await go('/link')
+
+        expect(router.currentRoute.value.name).toBe('link')
+    })
+
     it('still sends an anonymous visitor to login for inbox', async () => {
         await go('/inbox')
 

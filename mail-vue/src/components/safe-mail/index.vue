@@ -39,17 +39,26 @@
         show-icon
       />
     </div>
-    <pre v-if="showText" class="safe-mail-text">{{ text }}</pre>
+    <!-- One line on purpose: every newline inside <pre> would show up in the mail. -->
+    <pre v-if="showText" class="safe-mail-text"><template v-for="(part, index) in textParts" :key="index"><a v-if="part.href" :href="part.href" target="_blank" rel="noopener noreferrer" @click="onTextLink($event, part)" @auxclick="onTextLink($event, part)">{{ part.text }}</a><mark v-else-if="part.kind === 'code' || part.kind === 'address'" :data-mail-copy="part.kind" role="button" tabindex="0" :title="titles[part.kind]" @click="emitCopy(part.kind, part.value)" @keydown.enter.prevent="emitCopy(part.kind, part.value)" @keydown.space.prevent="emitCopy(part.kind, part.value)">{{ part.text }}</mark><template v-else>{{ part.text }}</template></template></pre>
     <iframe
       v-else-if="showIframe"
+      :key="code"
       class="safe-mail-frame"
       :style="{ height: frameHeight }"
       :sandbox="IFRAME_SANDBOX"
       :srcdoc="built.srcdoc"
       title="Email HTML"
+      @load="onFrameLoad"
       @error="onFrameError"
     />
     <div v-else class="safe-mail-empty">{{ labels.empty }}</div>
+    <LinkConfirmDialog
+      v-if="pending"
+      :url="pending.url"
+      :return-focus="pending.returnFocus"
+      @close="pending = null"
+    />
   </div>
 </template>
 <script setup>
@@ -63,8 +72,13 @@ import {
   hasMeaningfulHtml,
   resolveView,
   tryBuildSrcdoc,
-  supportsSrcdoc
+  supportsSrcdoc,
+  safeHref,
+  confirmUrl
 } from './srcdoc.js'
+import { highlightDocument } from './highlight.js'
+import { splitPlainText } from '@/utils/mail-marks.js'
+import LinkConfirmDialog from '@/components/link-confirm/LinkConfirmDialog.vue'
 
 defineOptions({ name: 'SafeMailRenderer' })
 
@@ -77,8 +91,15 @@ const props = defineProps({
     type: String,
     default: 'text',
     validator: (value) => value === 'text' || value === 'html'
-  }
+  },
+  code: { type: String, default: '' },
+  linkConfirm: { type: Boolean, default: true },
+  // Off by default: forwarding swallows Space, which would otherwise scroll the mail.
+  forwardKeys: { type: Boolean, default: false }
 })
+const emit = defineEmits(['copy-value', 'frame-key'])
+const FORWARDED_KEYS = ['Escape', ' ', 'ArrowUp', 'ArrowDown']
+const pending = ref(null)
 
 const { t, te, locale } = useI18n()
 const mode = ref('text')
@@ -97,7 +118,9 @@ const COPY = {
     renderFailed: '无法显示 HTML，已改为纯文本',
     empty: '没有可显示的正文',
     expand: '展开',
-    collapse: '收起'
+    collapse: '收起',
+    copyCode: '点击复制验证码',
+    copyAddress: '点击复制邮箱地址'
   },
   en: {
     plainText: 'Plain text',
@@ -106,7 +129,9 @@ const COPY = {
     renderFailed: 'Unable to display HTML. Showing plain text instead.',
     empty: 'No message body',
     expand: 'Expand',
-    collapse: 'Collapse'
+    collapse: 'Collapse',
+    copyCode: 'Click to copy the code',
+    copyAddress: 'Click to copy the address'
   }
 }
 
@@ -117,7 +142,9 @@ const I18N_KEYS = {
   renderFailed: 'safeMailRenderFailed',
   empty: 'safeMailEmpty',
   expand: 'safeMailExpand',
-  collapse: 'safeMailCollapse'
+  collapse: 'safeMailCollapse',
+  copyCode: 'copyCodeTip',
+  copyAddress: 'copyAddressTip'
 }
 
 const htmlSource = computed(() => {
@@ -158,7 +185,7 @@ const view = computed(() => resolveView({
 
 const built = computed(() => {
   if (!hasMeaningfulHtml(htmlSource.value)) return { ok: true, srcdoc: '' }
-  return tryBuildSrcdoc(htmlSource.value)
+  return tryBuildSrcdoc(htmlSource.value, { linkConfirm: props.linkConfirm })
 })
 
 const injectFailed = computed(() => {
@@ -181,6 +208,76 @@ const showText = computed(() => {
   if (showIframe.value) return false
   return canShowText.value
 })
+
+const titles = computed(() => ({ code: labels.value.copyCode, address: labels.value.copyAddress }))
+
+const textParts = computed(() => splitPlainText(props.text, props.code).map((part) => {
+  const url = part.kind === 'url' ? safeHref(part.value) : ''
+  if (!url) return part
+  return { ...part, url, href: props.linkConfirm ? confirmUrl(url) : url }
+}))
+
+// A popup left open over another mail would offer the previous mail's link.
+watch(
+  () => [props.text, htmlSource.value, props.linkConfirm],
+  () => {
+    pending.value = null
+  }
+)
+
+function emitCopy(kind, value) {
+  emit('copy-value', { kind, value })
+}
+
+function copyFromMark(mark) {
+  const kind = mark.getAttribute('data-mail-copy')
+  // The body may spell the code with spaces; what gets pasted is the stored value.
+  emitCopy(kind, kind === 'code' ? props.code : mark.textContent)
+}
+
+function onTextLink(event, part) {
+  if (!props.linkConfirm || (event.type === 'auxclick' && event.button !== 1)) return
+  event.preventDefault()
+  pending.value = { url: part.url, returnFocus: event.currentTarget }
+}
+
+// Frame nodes belong to another realm, so no instanceof checks in the handlers below.
+function onFrameClick(event) {
+  if (event.type === 'auxclick' && event.button !== 1) return
+  const link = event.target.closest?.('[data-safe-link]')
+  if (link) {
+    event.preventDefault()
+    pending.value = { url: link.getAttribute('data-safe-link'), returnFocus: link }
+    return
+  }
+  const mark = event.type === 'click' && event.target.closest?.('mark[data-mail-copy]')
+  if (mark) copyFromMark(mark)
+}
+
+function onFrameKeydown(event) {
+  const { key, shiftKey, repeat, target } = event
+  if ((key === 'Enter' || key === ' ') && target.matches?.('mark[data-mail-copy]')) {
+    event.preventDefault()
+    copyFromMark(target)
+    return
+  }
+  if (!props.forwardKeys || !FORWARDED_KEYS.includes(key)) return
+  if (event.ctrlKey || event.metaKey || event.altKey || event.isComposing) return
+  if (target.closest?.('input,textarea,select,button,[contenteditable]')) return
+  if (key === 'Escape' || key === ' ') event.preventDefault()
+  emit('frame-key', { key, shiftKey, repeat })
+}
+
+// WebKit (bug 218086) never calls these listeners in a frame without allow-scripts;
+// there the rewritten href opens the /link page instead.
+function onFrameLoad(event) {
+  const doc = event.target.contentDocument
+  if (!doc) return
+  highlightDocument(doc, props.code, titles.value)
+  doc.addEventListener('click', onFrameClick)
+  doc.addEventListener('auxclick', onFrameClick)
+  doc.addEventListener('keydown', onFrameKeydown)
+}
 
 function toggleExpanded() {
   expanded.value = !expanded.value
@@ -235,6 +332,18 @@ function onFrameError() {
   white-space: pre-wrap;
   word-break: break-word;
   color: var(--el-text-color-primary);
+}
+
+.safe-mail-text mark {
+  padding: 0;
+  color: #1f1f1f;
+  background: #ffe58f;
+  border-radius: 2px;
+  cursor: pointer;
+}
+
+.safe-mail-text a {
+  color: var(--el-color-primary, #3b5bdb);
 }
 
 .safe-mail-frame {
