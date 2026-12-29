@@ -7,7 +7,7 @@ const constant = {
 	AUTH_GEN: 1,
 	// 版本变化即触发自动迁移。上游数字后面跟本 fork 的迁移序号:上游升号或本 fork 新增
 	// 迁移时都要改,否则新表/新列不会建。
-	SETTING_VERSION: '309+fork.1',
+	SETTING_VERSION: '309+fork.2',
 	ATTACHMENT_PREFIX: 'attachments/',
 	BACKGROUND_PREFIX: 'static/background/',
 	ADMIN_ROLE: {

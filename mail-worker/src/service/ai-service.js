@@ -1,5 +1,6 @@
 import emailUtils from '../utils/email-utils';
 import { settingConst } from '../const/entity-const';
+import otpLexicon from './otp-lexicon';
 
 // 摄取链上的双字段提取管线(决策卡 §3.1)。确定性优先、AI 补位。
 //
@@ -34,24 +35,6 @@ const CODE_MAX = 8;
 
 // 意图闸门 + 邻近打分的关键词(参考 otp-detector 的 positive/negative/neighborhood 结构)。
 // 强关键词 = 明确指向一次性口令;弱关键词 = 可能只是路过的「验证」字样。
-const STRONG_CODE_KEYWORDS = [
-	'verification code', 'verify code', 'security code', 'confirmation code',
-	'auth code', 'authentication code', 'access code', 'one-time', 'one time code',
-	'otp', 'passcode', 'pin code',
-	'验证码', '校验码', '动态码', '动态密码', '确认码', '登录码', '安全码'
-];
-const WEAK_CODE_KEYWORDS = [
-	'code', 'verify', 'verification', 'confirm', 'authenticate', 'login', 'sign in',
-	'验证', '确认', '登录'
-];
-// 负向过滤:电话、日期、年份、门牌号、订单/发票/追踪号。
-const NEGATIVE_CODE_KEYWORDS = [
-	'phone', 'tel', 'telephone', 'fax', 'call us', 'mobile',
-	'order', 'invoice', 'receipt', 'tracking', 'shipment', 'ticket', 'reference number',
-	'street', 'suite', 'avenue', 'zip', 'postal',
-	'电话', '手机', '订单', '发票', '单号', '运单', '快递', '邮编', '门牌'
-];
-
 const LINK_POSITIVE = [
 	'verify', 'verification', 'confirm', 'confirmation', 'activate', 'activation',
 	'validate', 'magic', 'one-time', 'onetime', 'otp', 'signin', 'sign-in',
@@ -98,29 +81,116 @@ function classifyAiError(e) {
 	return extractFailure.AI_ERROR;
 }
 
-function nearestKeyword(haystack, keywords, start, end) {
-	let best = Infinity;
-	let hit = null;
-	for (const keyword of keywords) {
-		let from = 0;
-		for (;;) {
-			const at = haystack.indexOf(keyword, from);
-			if (at === -1) break;
-			const to = at + keyword.length;
-			const distance = at >= end ? at - end : (to <= start ? start - to : 0);
-			if (distance < best) {
-				best = distance;
-				hit = keyword;
-			}
-			from = at + 1;
-		}
-	}
-	return { distance: best, keyword: hit };
+// ── 归一化 ──
+// 两层,偏移量必须对齐:canonical 是取值用的文本(全角→半角、阿拉伯/波斯数字→0-9,
+// 即用户该粘贴的形态);fold 只给关键词匹配用(去重音 + 小写),逐字符替换、长度不变。
+function canonical(text) {
+	return text
+		.normalize('NFKC')
+		.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, d => String(d.charCodeAt(0) & 0xf));
 }
 
-// `2026-08-25` / `555-987-6543` 这类结构被正则本身排除:候选最多含一个连字符,
-// 两侧又不允许紧邻字母数字或连字符,所以多段结构整体匹配不上,不需要额外的日期/电话正则。
-const CODE_CANDIDATE = /(?<![A-Za-z0-9-])([A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?)(?![A-Za-z0-9-])/g;
+const foldCache = new Map();
+
+function foldChar(ch) {
+	let folded = foldCache.get(ch);
+	if (folded === undefined) {
+		const base = ch.normalize('NFD').replace(/\p{M}/gu, '');
+		folded = base.length === 1 ? base : ch;
+		foldCache.set(ch, folded);
+	}
+	return folded;
+}
+
+// 只折叠拉丁扩展区:日文浊点、韩文字母分解后意义就变了。
+// 先折叠再小写 —— `İ` 直接 toLowerCase 会变成两个码元,后面的偏移全部错位。
+function fold(text) {
+	return text.replace(/[\u00c0-\u024f\u1e00-\u1eff]/g, foldChar).toLowerCase();
+}
+
+// ── 词表编译 ──
+// 拉丁/西里尔字母表(折叠后)与数字:这些语言词与词之间有分隔,关键词要按边界匹配。
+const WORD_CHAR = 'a-z0-9\\u00df-\\u024f\\u0400-\\u04ff';
+const IS_WORD_CHAR = new RegExp(`[${WORD_CHAR}]`);
+
+function compileList(groups) {
+	const bounded = [];
+	const loose = [];
+	// 长词在前:同一起点上优先命中更完整的那个。
+	const words = Object.values(groups).flat().sort((a, b) => b.length - a.length);
+	for (const word of words) {
+		const open = word.endsWith('*');
+		const folded = fold(canonical(open ? word.slice(0, -1) : word));
+		const escaped = folded.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+		const head = IS_WORD_CHAR.test(folded[0]) ? `(?<![${WORD_CHAR}])` : '';
+		const tail = !open && IS_WORD_CHAR.test(folded[folded.length - 1]) ? `(?![${WORD_CHAR}])` : '';
+		(head || tail ? bounded : loose).push(`${head}${escaped}${tail}`);
+	}
+	return [bounded, loose].filter(list => list.length).map(list => new RegExp(list.join('|'), 'g'));
+}
+
+let lexicon;
+
+// 惰性编译:词表写坏时异常落在 extract() 的 catch 里,而不是让整个 Worker 起不来。
+function compiledLexicon() {
+	lexicon ||= {
+		strong: compileList(otpLexicon.strong),
+		weak: compileList(otpLexicon.weak),
+		negative: compileList(otpLexicon.negative),
+		codeNoun: compileList(otpLexicon.codeNoun)
+	};
+	return lexicon;
+}
+
+// 每段文本对每类词只扫一次,之后按位置二分 —— 逐候选重扫在长正文上是秒级耗时。
+function findAll(folded, patterns) {
+	const found = [];
+	for (const pattern of patterns) {
+		pattern.lastIndex = 0;
+		let last;
+		for (let match = pattern.exec(folded); match; match = pattern.exec(folded)) {
+			const to = match.index + match[0].length;
+			// 重叠的词组并成一段:否则 `votre code` 会吃掉 `code de vérification` 的开头,长词组再也匹配不到。
+			if (last && match.index < last.to) last.to = Math.max(last.to, to);
+			else found.push(last = { at: match.index, to });
+			pattern.lastIndex = match.index + 1;
+		}
+	}
+	return found.sort((a, b) => a.at - b.at);
+}
+
+// 第一个起点不小于 position 的命中下标。
+function lowerBound(found, position) {
+	let low = 0;
+	let high = found.length;
+	while (low < high) {
+		const mid = (low + high) >> 1;
+		if (found[mid].at < position) low = mid + 1;
+		else high = mid;
+	}
+	return low;
+}
+
+// 返回离 [start, end) 最近的命中。同一类里的两组正则命中的字符集不同,彼此不重叠,
+// 所以只需看插入点两侧。
+function nearest(found, start, end) {
+	const index = lowerBound(found, start);
+	let best = { distance: Infinity, to: -1 };
+	for (const hit of [found[index - 1], found[index]]) {
+		if (!hit) continue;
+		const distance = hit.at >= end ? hit.at - end : (hit.to <= start ? start - hit.to : 0);
+		if (distance < best.distance) best = { distance, to: hit.to };
+	}
+	return best;
+}
+
+// 候选三种形态,按顺序尝试:
+//   逐字拆开(`<td>` / `<span>` 一格一位) · 分组(`482 913` / `4829 1357`) · 连续串(最多一个连字符)。
+// `2026-08-25` / `555-987-6543` 这类结构整体匹配不上,不需要额外的日期/电话正则。
+const CODE_CANDIDATE = /(?<![A-Za-z0-9-])(?:(\d(?:\s{1,4}\d(?![A-Za-z0-9-])){3,7})|(\d{3} \d{3}|\d{4} \d{4})|([A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?))(?![A-Za-z0-9-])/g;
+
+// Google 的 `G-482913`:前缀不属于要粘贴的内容。换成等长空格,偏移不变。
+const GOOGLE_PREFIX = /(?<![A-Za-z0-9-])G-(?=\d{4,8}(?![A-Za-z0-9-]))/g;
 
 function isYear(value) {
 	return /^\d{4}$/.test(value) && Number(value) >= 1900 && Number(value) <= 2099;
@@ -136,73 +206,180 @@ function insideUrl(text, start, end) {
 	return false;
 }
 
-function hasCodeIntent(text) {
-	const lower = text.toLowerCase();
-	return STRONG_CODE_KEYWORDS.some(k => lower.includes(k))
-		|| WEAK_CODE_KEYWORDS.some(k => lower.includes(k));
+// 带货币符号/单位、或小数与千分位里的数字是金额,不是码。
+function isAmount(text, start, end) {
+	const before = text.slice(Math.max(0, start - 5), start);
+	const after = text.slice(end, end + 5);
+	return /(?:[$€£¥₹₽₩]|\b(?:usd|eur|gbp|cny|rmb|jpy))\s*$|\d[.,]$/i.test(before)
+		|| /^\s*(?:[€₽₩元円원]|(?:usd|eur|gbp|cny|rmb|jpy)\b)/i.test(after);
+}
+
+// 分组/拆字形态的两侧还挨着数字,说明只截到了更长一串(电话、卡号)的一段。
+function partOfLongerRun(text, start, end) {
+	return /\d\s{1,4}$/.test(text.slice(Math.max(0, start - 5), start))
+		|| /^\s{1,4}\d(?![A-Za-z0-9])/.test(text.slice(end, end + 6));
+}
+
+// 正文经 formatText 后每行已去掉首尾空白,只看紧邻的两个字符即可 —— 整行回扫在超长单行上是二次耗时。
+function aloneOnLine(text, start, end) {
+	return (start === 0 || text[start - 1] === '\n') && (end === text.length || text[end] === '\n');
+}
+
+// 与负向短语重叠的正向词不作数:`error code is` 里的 `code is` 说的是错误码。
+function withoutOverlap(hits, negativeHits) {
+	return hits.filter(hit => {
+		const negative = negativeHits[lowerBound(negativeHits, hit.to) - 1];
+		return !negative || negative.to <= hit.at;
+	});
+}
+
+// 归一化并把三类词各扫一次;一段文本只做一遍,后面的判断都按位置查。
+function prepare(input) {
+	const text = canonical(input).replace(GOOGLE_PREFIX, '  ');
+	const folded = fold(text);
+	const words = compiledLexicon();
+	// `in order to` 是「为了」,不是订单。
+	const negativeHits = findAll(folded.replace(/\bin order to\b/g, m => ' '.repeat(m.length)), words.negative);
+	return {
+		text,
+		folded,
+		negativeHits,
+		strongHits: withoutOverlap(findAll(folded, words.strong), negativeHits),
+		weakHits: withoutOverlap(findAll(folded, words.weak), negativeHits),
+		nounHits: withoutOverlap(findAll(folded, words.codeNoun), negativeHits)
+	};
+}
+
+// 名词与候选直接相连(可夹冒号或系动词),或同一句里名词在前且候选紧跟冒号 / is。
+function labelledByNoun(folded, nounHits, start) {
+	const noun = nounHits[lowerBound(nounHits, start) - 1];
+	if (!noun || noun.to > start || start - noun.to > NEIGHBORHOOD) return false;
+	const gap = folded.slice(noun.to, start);
+	return /^\s*(?:(?:is|lautet|es|est|e|adalah)(?![a-z]))?\s*[:=(]?\s*$/.test(gap)
+		|| (!/[.!?。\n]/.test(gap) && /(?::|\bis)\s*$/.test(gap));
+}
+
+// 「Use 482913 to sign in」「请输入 482913 完成验证」:句子本身就在指示用户拿这串数字去验证,
+// 不需要出现「码」字。只认纯数字 —— `Use SAVE2025 to confirm your order` 是促销。
+const INSTRUCT_BEFORE = /(?:^|[^a-z])(?:use|enter|type|input|insert)\s+$|(?:输入|輸入|使用|填写|填寫)\s*$/;
+const INSTRUCT_AFTER = /^\s+to (?:verify|confirm|sign ?in|log ?in|authenticate|activate)(?![a-z])|^\s*(?:以|来|來|进行|進行|完成)?(?:验证|驗證|登录|登錄|登入|确认|確認)/;
+const INSTRUCT_PURPOSE = /(?:^|[^a-z])to (?:verify|confirm|sign ?in|log ?in|authenticate|activate)(?![a-z])[^.!?\n]*$/;
+
+function instructed(folded, start, end) {
+	const before = folded.slice(Math.max(0, start - NEIGHBORHOOD), start);
+	const after = folded.slice(end, end + NEIGHBORHOOD);
+	if (INSTRUCT_BEFORE.test(before)) return INSTRUCT_AFTER.test(after) || INSTRUCT_PURPOSE.test(before);
+	return /(?:^|[.!?\n]\s*)$/.test(before) && INSTRUCT_AFTER.test(after);
 }
 
 // 在一段文本内部找最佳候选。主题与正文各自调用一次,**不拼接** —— 拼起来之后主题末尾
 // 紧邻正文开头,主题里的一句「验证码」就会落进正文首个数字的邻域,给它白白背书。
-// 分开扫时,一段文本里的关键词只能服务这段文本自己的候选。
-function scanForCode(haystack) {
-	const lower = haystack.toLowerCase();
+// 分开扫时,一段文本里的关键词只能服务这段文本自己的候选(唯一例外见 `loneBodyCode`)。
+function scanForCode({ text, folded, strongHits, weakHits, nounHits, negativeHits }) {
+	// 没有任何验证意图的文本不吐码。
+	if (!strongHits.length && !weakHits.length) return null;
+	const words = compiledLexicon();
 	let best = null;
 
-	CODE_CANDIDATE.lastIndex = 0;
-	for (let match = CODE_CANDIDATE.exec(haystack); match; match = CODE_CANDIDATE.exec(haystack)) {
-		const raw = match[1];
+	for (const match of text.matchAll(CODE_CANDIDATE)) {
+		const [raw, split, grouped, plain] = match;
 		const start = match.index;
 		const end = start + raw.length;
-		const plain = raw.replace(/-/g, '');
+		const value = plain ?? raw.replace(/\s+/g, '');
+		const chars = value.replace(/-/g, '');
 
-		if (plain.length < CODE_MIN || plain.length > CODE_MAX) continue;
-		// 全字母的 4-8 字符串在正文里遍地都是(please / account / minutes),
-		// 要求至少一个数字才是候选 —— 混合形态因此仍被支持,纯字母口令则不支持。
-		if (!/\d/.test(plain)) continue;
-		if (isYear(plain)) continue;
-		if (insideUrl(haystack, start, end)) continue;
+		if (chars.length < CODE_MIN || chars.length > CODE_MAX) continue;
+		// 全字母的串在正文里遍地都是,只认「独占一行的 6-8 位大写」这一种。
+		const letters = !/\d/.test(chars);
+		if (letters && !(/^[A-Z]{6,8}$/.test(value) && aloneOnLine(text, start, end))) continue;
+		if (isYear(chars)) continue;
+		if (insideUrl(text, start, end) || isAmount(text, start, end)) continue;
+		if (!plain && partOfLongerRun(text, start, end)) continue;
 
-		const strong = nearestKeyword(lower, STRONG_CODE_KEYWORDS, start, end);
-		const weak = nearestKeyword(lower, WEAK_CODE_KEYWORDS, start, end);
+		const strong = nearest(strongHits, start, end);
+		const weak = nearest(weakHits, start, end);
+		const isStrong = strong.distance <= weak.distance && strong.distance <= NEIGHBORHOOD;
 		const positive = strong.distance <= weak.distance ? strong : weak;
-		const negative = nearestKeyword(lower, NEGATIVE_CODE_KEYWORDS, start, end);
+		let negative = nearest(negativeHits, start, end);
+		// 换行之后的标签说的是它自己那一行(「Your code: 482913⏎Phone: …」),不归属上一行的数字。
+		if (negative.distance <= positive.distance && negative.to > end
+			&& text.slice(end, end + negative.distance).includes('\n')) {
+			negative = nearest(negativeHits.slice(Math.max(0, lowerBound(negativeHits, end) - 1), lowerBound(negativeHits, end)), start, end);
+		}
 
 		if (positive.distance > NEIGHBORHOOD) continue;
 		// 标签就近归属:离候选更近的那个标签说了算。「验证码 918273。客服电话 555-…」里
 		// phone 虽在邻域内,却离另一个数字更近,不该把码判死。
 		if (negative.distance <= positive.distance) continue;
 
-		const isStrong = strong.distance <= weak.distance && strong.distance <= NEIGHBORHOOD;
-		const rank = [isStrong ? 1 : 0, -positive.distance];
-		if (!best || rank[0] > best.rank[0] || (rank[0] === best.rank[0] && rank[1] > best.rank[1])) {
-			best = { value: raw, rank, confident: isStrong && strong.distance <= STRONG_DISTANCE };
+		if (!isStrong) {
+			// 分组/拆字形态本身就像电话号码,只有强关键词能担保。
+			if (!plain) continue;
+			// 弱关键词撑不起句子里的串(「Sign in to see 125000 jobs」「flight AB1234」)。
+			if (!aloneOnLine(text, start, end) && !labelledByNoun(folded, nounHits, start)
+				&& !(/^\d+$/.test(value) && instructed(folded, start, end))) continue;
+		}
+		// 纯字母码误判面大:要求强关键词写在它前面且很近。
+		if (letters && !(isStrong && strong.to <= start && strong.distance <= STRONG_DISTANCE
+			&& !findAll(fold(value), [...words.weak, ...words.negative]).length)) continue;
+
+		const rank = [letters ? 0 : 1, isStrong ? 1 : 0, -positive.distance];
+		if (!best || compareRank(rank, best.rank) > 0) {
+			best = { value, rank, confident: !letters && isStrong && strong.distance <= STRONG_DISTANCE };
 		}
 	}
 
 	return best;
 }
 
+function compareRank(a, b) {
+	const index = a.findIndex((item, i) => item !== b[i]);
+	return index === -1 ? 0 : a[index] - b[index];
+}
+
+// 窄例外:主题带强关键词、正文附近没有任何关键词时,正文里**唯一**一个独占一行的
+// 含数字串可以认。句子中间的数字仍然不受主题背书;两个以上说明分不清,一个都不取。
+function loneBodyCode({ text, negativeHits }) {
+	const found = [];
+	let start = 0;
+	for (const line of text.split('\n')) {
+		const end = start + line.length;
+		const chars = line.replace(/[- ]/g, '');
+		if (chars.length >= CODE_MIN && chars.length <= CODE_MAX
+			&& /^(?:\d{3} \d{3}|\d{4} \d{4}|[A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?)$/.test(line)
+			&& /\d/.test(chars) && !isYear(chars)) {
+			const previous = negativeHits[lowerBound(negativeHits, start) - 1];
+			if (!previous || start - previous.to > NEIGHBORHOOD) {
+				found.push(line.replace(/ /g, ''));
+				if (found.length > 1) return null;
+			}
+		}
+		start = end + 1;
+	}
+	return found.length ? { value: found[0], confident: false } : null;
+}
+
 /**
- * 确定性验证码提取:意图闸门 → 关键词邻近打分 → 负向过滤 → 长度 4-8。
+ * 确定性验证码提取:关键词邻近打分 → 负向过滤 → 长度 4-8。词表见 `otp-lexicon.js`。
  * 正文与主题**各自独立**扫描后取优:「【某某】验证码 123456」这类把码放进主题的邮件是
  * 主流形态之一,只扫正文会整类漏掉;而独立扫描又不会让主题的关键词污染正文的候选。
  * 同为高置信时正文优先 —— 正文是发件方写给人读的正式位置,主题可能被截断或加装饰。
  * @returns {{value: string, confident: boolean}}
  */
 function deterministicCode(body, subject) {
-	if (!hasCodeIntent(`${subject}\n${body}`)) {
-		return { value: '', confident: false };
-	}
-
-	const fromBody = scanForCode(body);
-	const fromSubject = scanForCode(subject);
+	const bodyText = prepare(body);
+	const subjectText = prepare(subject);
+	const fromBody = scanForCode(bodyText);
+	const fromSubject = scanForCode(subjectText);
 
 	let best = fromBody;
 	if (!best) {
 		best = fromSubject;
 	} else if (fromSubject && !best.confident && fromSubject.confident) {
 		best = fromSubject;
+	}
+	if (!best && subjectText.strongHits.length) {
+		best = loneBodyCode(bodyText);
 	}
 
 	return best ? { value: best.value, confident: best.confident } : { value: '', confident: false };

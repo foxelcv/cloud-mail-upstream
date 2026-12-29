@@ -27,6 +27,17 @@ function assertAiCode(params) {
 	}
 }
 
+// 只收数字 0/1:'0'、null 之类经 SQLite 隐式转换后会让确认开关停在谁也没选过的状态。
+function assertLinkConfirm(params) {
+	if (!Object.prototype.hasOwnProperty.call(params, 'linkConfirm')) {
+		return;
+	}
+	const value = params.linkConfirm;
+	if (!Object.values(settingConst.linkConfirm).includes(value)) {
+		throw new BizError(`链接确认取值非法 Invalid linkConfirm: ${JSON.stringify(value) ?? String(value)}`);
+	}
+}
+
 const settingService = {
 
 	async refresh(c) {
@@ -159,6 +170,7 @@ const settingService = {
 
 	async set(c, params) {
 		assertAiCode(params);
+		assertLinkConfirm(params);
 		const days = params.trashCleanDays;
 		if (days !== undefined && (!Number.isSafeInteger(days) || days < 0 || days > 3650)) {
 			throw new BizError(t('invalidTrashCleanDays'));
@@ -289,7 +301,8 @@ const settingService = {
 			googleClientId: settingRow.googleClientId,
 			googleSwitch: settingRow.googleSwitch,
 			minEmailPrefix: settingRow.minEmailPrefix,
-			projectLink: settingRow.projectLink
+			projectLink: settingRow.projectLink,
+			linkConfirm: settingRow.linkConfirm
 		};
 	},
 

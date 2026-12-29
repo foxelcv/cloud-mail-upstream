@@ -1,4 +1,6 @@
 import app from '../hono/hono';
+import { settingConst } from '../const/entity-const';
+import settingService from '../service/setting-service';
 import BizError from '../error/biz-error';
 import shareResult from '../model/share-result';
 import shareAttachmentService from '../service/share-attachment-service';
@@ -84,7 +86,10 @@ app.get('/share/mails', shareRateLimit(SHARE_READ_RATE_LIMITER, SHARE_READ_RETRY
 	const nextCursor = list.length === limit && list.length > 0
 		? String(list[list.length - 1].mailId)
 		: null;
-	return shareJson(c, shareResult.ok({ list, nextCursor }));
+	// 放在列表响应而不是 /share/session:访客刷新页面走本地会话恢复,不会再请求 session。
+	// 只下发这一个布尔值;读不到明确的「关」就按需要确认处理。
+	const { linkConfirm } = await settingService.query(c);
+	return shareJson(c, shareResult.ok({ list, nextCursor, linkConfirm: linkConfirm !== settingConst.linkConfirm.CLOSE }));
 }));
 
 // Deliberately reads no query parameter (R2-A2): a single global cursor cannot express

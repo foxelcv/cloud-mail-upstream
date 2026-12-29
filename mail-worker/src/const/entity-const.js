@@ -144,6 +144,11 @@ export const settingConst = {
 		CLOSE: 1,
 		RULE_ONLY: 2
 	},
+	// 打开邮件链接前是否先确认。
+	linkConfirm: {
+		OPEN: 0,
+		CLOSE: 1
+	},
 	syncDelete: {
 		OPEN: 0,
 		CLOSE: 1

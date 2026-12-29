@@ -1,0 +1,151 @@
+import { describe, it, expect } from 'vitest';
+import aiService from '../src/service/ai-service.js';
+import { settingConst } from '../src/const/entity-const.js';
+
+const codeOf = async (text, subject = '') => (await aiService.extract(
+	{ env: {} }, { from: {}, subject, text }, { aiCode: settingConst.aiCode.RULE_ONLY })).code;
+
+describe('只有弱关键词时,句中的串不算码', () => {
+	it.each([
+		'Sign in to see 125000 new jobs',
+		'Confirm your flight AB1234 on gate 12',
+		'Verify your account. Member since 1999. ID 77812345',
+		'Login today and 88213 people will see you.',
+		'请确认您的航班 CA1234'
+	])('%s', async (text) => {
+		expect(await codeOf(text)).toBe('');
+	});
+
+	it.each([
+		['名词紧邻', 'Utilisez le code 482913 pour vous connecter.', '482913'],
+		['名词紧邻(西)', 'Introduce el código 482913 para continuar.', '482913'],
+		['名词紧邻(韩)', '코드 482913 를 입력하세요. 인증', '482913'],
+		['名词 + 冒号', 'Code: AB12CD', 'AB12CD'],
+		['同句名词 + 冒号', 'Please use this code to verify your email: 482913', '482913'],
+		['同句名词 + is', 'The code to sign in is 482913.', '482913'],
+		['系动词(德)', 'Dein Code lautet 482913', '482913'],
+		['独占一行', 'Please confirm your sign in.\nAB12CD', 'AB12CD']
+	])('%s', async (_name, text, expected) => {
+		expect(await codeOf(text)).toBe(expected);
+	});
+});
+
+describe('另有归属的「code / ID / number」', () => {
+	it.each([
+		'Error code: 500123',
+		'Your error code is 500123. Please log in again.',
+		'Status code: 200456. Verify the request.',
+		'Confirm your zip code: 94103',
+		'Confirm your postal code is 560001',
+		'Verify your country code: 0044123',
+		'Verify the area code: 41555',
+		'Confirm product code: AB1234',
+		'Confirm item code: 778812',
+		'Sign in and use discount code: SAVE2025X',
+		'Your referral code is FRIEND42, share it to verify.',
+		'Confirm your tracking code: 88213456',
+		'Verify your customer ID: 77812345',
+		'Verify your account number: 77812345',
+		'Confirm user ID: 77812345',
+		'Confirm member number: 77812345',
+		'Please verify case number: 77812345',
+		'登录失败,错误代码:500123',
+		'请确认您的邮政编码:100084',
+		'ログインできません。エラーコード: 500123',
+		'ご確認ください。郵便番号: 1000001',
+		'Confirma tu código postal: 28013',
+		'Confirmez votre code postal : 75001',
+		'Confirmez avec le code promo: ETE2025X',
+		'Anmelden fehlgeschlagen. Fehlercode: 500123'
+	])('%s', async (text) => {
+		expect(await codeOf(text)).toBe('');
+	});
+});
+
+describe('主题有强关键词、正文只有一个独占一行的码', () => {
+	const subject = 'Your verification code';
+	const filler = 'Hello, thanks for joining us. Here is what you asked for, please type it into the page you came from.';
+
+	it.each([
+		['纯数字', `${filler}\n\n482913\n\nBye`, '482913'],
+		['字母数字', `${filler}\nA7K9Q2\nBye`, 'A7K9Q2'],
+		['年份不算候选', `${filler}\n482913\nBye\n2026`, '482913']
+	])('%s', async (_name, text, expected) => {
+		expect(await codeOf(text, subject)).toBe(expected);
+	});
+
+	it.each([
+		['两个候选', `${filler}\n482913\nor\n771234`],
+		['句中数字', `${filler} We helped 482913 people.`],
+		['负向标签', `${filler}\nOrder number:\n48291377`],
+		['只有年份', `${filler}\n2026`]
+	])('%s → 空', async (_name, text) => {
+		expect(await codeOf(text, subject)).toBe('');
+	});
+
+	it('主题只有弱关键词时不放行', async () => {
+		expect(await codeOf(`${filler}\n482913`, 'Please verify')).toBe('');
+	});
+});
+
+describe('重叠的强词组', () => {
+	it.each([
+		'Votre code de vérification est 482913.',
+		'Il tuo codice di verifica è 482913.'
+	])('%s 按强关键词认(分组写法只有强关键词能担保)', async (text) => {
+		expect(await codeOf(text.replace('482913', '482 913'))).toBe('482913');
+	});
+});
+
+describe('裸 PIN', () => {
+	it.each(['PIN: 1234', 'PIN is 1234', 'Your PIN: 1234'])('%s', async (text) => {
+		expect(await codeOf(text)).toBe('1234');
+	});
+
+	it('词内的 pin 不算', async () => {
+		expect(await codeOf('The spin is 1234 rpm.')).toBe('');
+	});
+});
+
+describe('性能', () => {
+	const now = async () => {
+		await new Promise((resolve) => setTimeout(resolve, 0));
+		return Date.now();
+	};
+
+	it.each([
+		['大量独占行', '1234\n', 'Your verification code'],
+		['大量负向行', 'order\n12345\n', 'Your verification code'],
+		['同句名词回看', 'verify code x 12345 ', '']
+	])('200KB %s 在 50ms 内完成', async (_name, unit, subject) => {
+		const text = unit.repeat(Math.ceil(200_000 / unit.length));
+		await codeOf('Your verification code is 482913.');
+		const started = await now();
+		await codeOf(text, subject);
+		const elapsed = (await now()) - started;
+		console.log(`[otp-perf] ${_name}: ${elapsed}ms`);
+		expect(elapsed).toBeLessThan(50);
+	});
+});
+
+describe('指令句式:用 / 输入这个数字来登录或验证', () => {
+	it.each([
+		'Use 482913 to sign in.',
+		'Enter 482913 to verify your account.',
+		'482913 to verify your email',
+		'To confirm your email, type 482913 below.',
+		'请输入 482913 完成验证',
+		'使用482913登录您的账号'
+	])('%s', async (text) => {
+		expect(await codeOf(text)).toBe('482913');
+	});
+
+	it.each([
+		'Use SAVE2025 to confirm your order.',
+		'We used 482913 servers to verify the result.',
+		'Join 125000 to sign in and win.',
+		'Enter 482913 draws today. Sign in now.'
+	])('%s → 空', async (text) => {
+		expect(await codeOf(text)).toBe('');
+	});
+});
