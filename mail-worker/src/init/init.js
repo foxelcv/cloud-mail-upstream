@@ -28,6 +28,7 @@ const dbInit = {
 		await this.shareBindingDB(c);
 		await this.shareCredentialDB(c);
 		await this.forkVerifyLinkDB(c);
+		await this.forkLinkConfirmDB(c);
 	},
 
 	// `share:manage` 曾占用 perm_id 37,而上游 3.7 把 37/38 固定给了「文件夹」「文件夹添加」。
@@ -61,6 +62,15 @@ const dbInit = {
 			}
 		});
 		await Promise.all(columnPromises);
+	},
+
+	// 链接访问确认开关(决策卡 §3.5)。默认 1 = 关,升级不改变现有部署的行为。
+	async forkLinkConfirmDB(c) {
+		try {
+			await c.env.db.prepare('ALTER TABLE setting ADD COLUMN link_confirm INTEGER NOT NULL DEFAULT 1').run();
+		} catch (e) {
+			this.handleMigrationError(e);
+		}
 	},
 
 	// 轨一(ADR-share-credential-recoverability):`sec` 的可逆信封与它的 KEK kid。
