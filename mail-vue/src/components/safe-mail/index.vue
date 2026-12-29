@@ -303,7 +303,11 @@ function scrollingNode(doc) {
   const root = doc.scrollingElement || doc.documentElement
   const body = doc.body
   const range = node => node.scrollHeight - node.clientHeight
-  return body && body !== root && body.clientHeight > 0 && range(body) > Math.max(2, range(root)) ? body : root
+  // 内容溢出不等于能滚:发件人写了 body{overflow:visible} 时溢出由根接管,选 body 空格会原地不动。
+  const style = body && doc.defaultView?.getComputedStyle(body)
+  const bodyScrolls = body && body !== root && body.clientHeight > 0
+    && /^(auto|scroll|overlay)$/.test(style?.overflowY || style?.overflow || '')
+  return bodyScrolls && range(body) > Math.max(2, range(root)) ? body : root
 }
 
 // 滚动节点的可见区域(宿主视口坐标)。根就是整个框;body 的盒子是框内坐标,

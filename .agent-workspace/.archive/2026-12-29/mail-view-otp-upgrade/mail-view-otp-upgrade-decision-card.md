@@ -245,7 +245,7 @@ W3:
 - [x] T-11 增补 A:`planPageStep` + `MailDetail.pageScroll` + 全部邮件空格连读 + 键位放行 + 提示文案
   **Evidence**: commit `892a3fc`(实现)、`58c844b`(R4 修复)、R5 修复见 Update Log · verify `cd mail-vue; node node_modules/vitest/vitest.mjs run src/utils/mail-page-scroll.spec.js src/components/mail-detail/index.spec.js src/components/safe-mail/interaction.spec.js src/utils/keyboard-guard.spec.js src/views/all-email/index.spec.js` → 5 files passed, EXIT=0 · files `mail-vue/src/utils/mail-page-scroll.js:41`(planPageStep)、`components/mail-detail/index.vue:306`(pageScroll)、`components/safe-mail/index.vue:290`(frameScroller)、`views/all-email/index.vue:343,357`(readOn / readNext)、`utils/keyboard-guard.js:27`(Shift 仅放行空格)· AC 增补 A「成功状态」四条:一直按空格读完(翻页 + 到底换信)、Shift+空格上翻不换信、独立页 ↓ 后空格预览、未加载完不跳 · 变体扫描:`git grep -n "useMailKeyboard(\|toggleCurrent" -- mail-vue/src ':!*.spec.js'` 仅全部邮件使用,无残留
 - [x] T-12 增补 A:单测 + e2e(真实 Chrome)
-  **Evidence**: commit `892a3fc`、`58c844b`(测试随实现同提交)· `cd mail-vue; node node_modules/vitest/vitest.mjs run` → Test Files 40 passed, Tests 572 passed, EXIT=0 · `cd tests/e2e; pnpm exec playwright test -c zz-local.config.js specs/all-mail-workbench.spec.js` → 11 passed, EXIT=0(Chrome 159)· body 滚动模板读到末段(`:188`;退回修复前版本 EXIT=1)· 覆盖 AC:分栏长邮件翻页 + Shift+空格上翻 + 到底换信(`all-mail-workbench.spec.js:120`)、下分栏每步不越过已见区间(`:151`)、独立页短邮件一下换信(`:90`)、不点击 ↓ + 空格预览(`:188`,`--repeat-each=8` EXIT=0)
+  **Evidence**: commit `892a3fc`、`58c844b`、`445733d`、R6 取舍提交(测试随实现同提交)· `cd mail-vue; node node_modules/vitest/vitest.mjs run` → Test Files 40 passed, Tests 573 passed, EXIT=0 · `cd tests/e2e; pnpm exec playwright test -c zz-local.config.js specs/all-mail-workbench.spec.js` → 11 passed, EXIT=0(Chrome 159)· body 滚动模板读到末段(`:189`;退回修复前版本 EXIT=1)· 覆盖 AC:分栏长邮件翻页 + Shift+空格上翻 + 到底换信(`all-mail-workbench.spec.js:120`)、下分栏每步不越过已见区间(`:151`)、独立页短邮件一下换信(`:90`)、不点击 ↓ + 空格预览(`:227`,`--repeat-each=8` EXIT=0)
 - [ ] T-13 增补 A:Codex 代码评审 → 修复 → 推送([skip ci])
 - [ ] T-14 增补 A:备份 → 部署 → 线上冒烟
 
@@ -294,3 +294,8 @@ W3:
   - I2 body 滚动时步长仍按整框几何 -> adopted(同一接缝,`frameScroller().box()` 给出滚动节点在宿主坐标的可见区)
   - M1 组件测试没验 contentBottom 接线 -> adopted
   - 新 e2e「body 滚动模板读到末段」:退回修复前两个文件 EXIT=1、修复后 EXIT=0;mail-vue 572 passed;工作台 e2e 11 passed。
+- 2026-12-30 代码评审 R6(codex,NEEDS_CHANGES,critical=0 important=2 minor=1,`code-review6.codex.md`)。**用户叫停**:评审每个大阶段一次、每个主题最多两轮;本主题(增补 A)已走 R4–R6 三轮,违反 engineering-agent §Review Triage「at most 2 rounds per topic」。规则补进 `~/.claude/CLAUDE.md` §1 Review「Round budget」。R6 由主 AI 自行取舍,不再复审:
+  - I1 双滚动模板以无外边距页脚结尾时,根的 24px 余量裁掉末行 -> rejected / **已知限制**(罕见;后果是页脚末行露不全、正文已读完;修复需两级滚动同时参与判定,复杂度不值)
+  - I2 body{overflow:visible} 时选中不能滚的 body、空格原地不动 -> adopted(R5 修复带进来的回归;只选计算样式 overflowY 为 auto/scroll/overlay 的 body;jsdom 不层叠框内样式表,单测用行内样式,真实浏览器层叠由 e2e `:189` 覆盖)
+  - M1 T-12 行号漂移 -> adopted
+  - mail-vue 573 passed;工作台 e2e 11 passed。

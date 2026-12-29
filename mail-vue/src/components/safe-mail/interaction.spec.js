@@ -172,6 +172,7 @@ describe('frameScroller', () => {
         Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
         Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 2600 })
         Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 600 })
+        doc.body.style.overflowY = 'auto'
         expect(wrapper.vm.frameScroller().scroller).toBe(doc.body)
     })
 
@@ -184,7 +185,22 @@ describe('frameScroller', () => {
         Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
         Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 3200 })
         Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 600 })
+        doc.body.style.overflowY = 'auto'
         expect(wrapper.vm.frameScroller().scroller).toBe(doc.body)
+    })
+
+    // 发件人把 body 设成 overflow:visible:内容溢出不等于 body 能滚,选它空格会原地不动,交给根。
+    it('keeps the root when the body overflows but cannot scroll', async () => {
+        // jsdom 不把正文框里的样式表层叠进计算样式,用行内样式声明;真实浏览器的层叠由 e2e 覆盖。
+        const wrapper = mountMail(HTML)
+        const doc = await loadFrame(wrapper)
+        const root = doc.scrollingElement || doc.documentElement
+        Object.defineProperty(root, 'scrollHeight', { configurable: true, get: () => 624 })
+        Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
+        Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 3200 })
+        Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 600 })
+        doc.body.style.overflowY = 'visible'
+        expect(wrapper.vm.frameScroller().scroller).toBe(root)
     })
 
     // 宿主坐标下滚动节点的可见区域:根就是整个框;body 按它在框内的位置换算,并裁到框内。
@@ -199,6 +215,7 @@ describe('frameScroller', () => {
         Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
         Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 3200 })
         Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 500 })
+        doc.body.style.overflowY = 'auto'
         doc.body.getBoundingClientRect = () => ({ top: 100, bottom: 600 })
         expect(wrapper.vm.frameScroller().box()).toEqual({ top: 150, bottom: 650 })
     })
