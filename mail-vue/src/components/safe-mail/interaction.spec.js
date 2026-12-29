@@ -175,6 +175,34 @@ describe('frameScroller', () => {
         expect(wrapper.vm.frameScroller().scroller).toBe(doc.body)
     })
 
+    // 同一个模板里根还带着注入的 8px 内边距,也能滚 24px:选可滚范围大的那个。
+    it('prefers the body when both scroll but the body holds the mail', async () => {
+        const wrapper = mountMail(HTML)
+        const doc = await loadFrame(wrapper)
+        const root = doc.scrollingElement || doc.documentElement
+        Object.defineProperty(root, 'scrollHeight', { configurable: true, get: () => 624 })
+        Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
+        Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 3200 })
+        Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 600 })
+        expect(wrapper.vm.frameScroller().scroller).toBe(doc.body)
+    })
+
+    // 宿主坐标下滚动节点的可见区域:根就是整个框;body 按它在框内的位置换算,并裁到框内。
+    it('reports the visible box of the scrolling node in host coordinates', async () => {
+        const wrapper = mountMail(HTML)
+        const doc = await loadFrame(wrapper)
+        const frame = wrapper.get('iframe').element
+        frame.getBoundingClientRect = () => ({ top: 50, bottom: 700 })
+        expect(wrapper.vm.frameScroller().box()).toEqual({ top: 50, bottom: 700 })
+        const root = doc.scrollingElement || doc.documentElement
+        Object.defineProperty(root, 'scrollHeight', { configurable: true, get: () => 600 })
+        Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
+        Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 3200 })
+        Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 500 })
+        doc.body.getBoundingClientRect = () => ({ top: 100, bottom: 600 })
+        expect(wrapper.vm.frameScroller().box()).toEqual({ top: 150, bottom: 650 })
+    })
+
     it('has no frame in the plain text view', () => {
         expect(mountMail({ text: 'hello', defaultMode: 'text' }).vm.frameScroller()).toBeNull()
     })

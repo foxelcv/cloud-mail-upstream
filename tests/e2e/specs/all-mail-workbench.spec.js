@@ -185,6 +185,45 @@ test('in the bottom pane every Space step stays inside what was visible, so no p
 	await expect(codeValue).toHaveText('135790')
 })
 
+// Mailchimp 等模板自带 html,body{height:100%}:正文在 body 里滚,文档根只剩注入内边距那点余量。
+test('a template whose body scrolls is read to its last paragraph before moving on', async ({ page, world }) => {
+	const tag = `bodyscroll-${Date.now()}`
+	const paragraphs = Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1} of a long newsletter.</p>`).join('')
+	await world.api.injectEmail({ subject: `${tag}-next`, code: '975310', html: '<p>Your verification code is <b>975310</b>.</p>', withAttachment: false })
+	await world.api.injectEmail({
+		subject: `${tag}-long`, code: '642086', withAttachment: false,
+		html: `<style>html,body{height:100%}</style><p>Your verification code is <b>642086</b>.</p>${paragraphs}<p id="last">The end.</p>`
+	})
+	await page.setViewportSize({ width: 1600, height: 900 })
+	await openAllMail(page, world)
+	await chooseView(page, 'Below list')
+	await row(page, `${tag}-long`).click()
+	const pane = page.locator('.pane-area')
+	const codeValue = pane.locator('.code-value')
+	await expect(codeValue).toHaveText('642086')
+	await expect(pane.frameLocator('iframe').locator('#last')).toBeAttached()
+
+	// 最后一段是否完整出现在用户眼前:在正文框视口内,也在外层滚动区视口内。
+	const lastSeen = () => pane.evaluate((root) => {
+		const frame = root.querySelector('iframe')
+		const wrap = root.querySelector('.scrollbar .el-scrollbar__wrap').getBoundingClientRect()
+		const f = frame.getBoundingClientRect()
+		const r = frame.contentDocument.getElementById('last').getBoundingClientRect()
+		const top = f.top + r.top
+		const bottom = f.top + r.bottom
+		return r.top >= 0 && r.bottom <= frame.clientHeight && top >= wrap.top && bottom <= wrap.bottom
+	})
+	let seen = false
+	for (let presses = 0; presses < 60; presses++) {
+		seen ||= await lastSeen()
+		await page.keyboard.press('Space')
+		await page.waitForTimeout(150)
+		if ((await codeValue.textContent())?.trim() !== '642086') break
+	}
+	await expect(codeValue).toHaveText('975310')
+	expect(seen).toBe(true)
+})
+
 test('page mode: Down-arrow then Space previews without clicking a row', async ({ page, world }) => {
 	const tag = `nokey-${Date.now()}`
 	await seedMails(world, tag)

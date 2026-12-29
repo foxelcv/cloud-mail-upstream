@@ -292,16 +292,28 @@ function frameScroller() {
   const element = frameRef.value
   const doc = element?.contentDocument
   if (!doc || doc !== loadedDoc) return 'pending'
-  return { element, scroller: scrollingNode(doc) }
+  const scroller = scrollingNode(doc)
+  return { element, scroller, box: () => clientBox(element, scroller) }
 }
 
 // 平时滚的是文档根。邮件样式 html,body{height:100%}(Mailchimp 等模板自带)再加上
-// 注入的 overflow:auto,根不动、body 自己滚 —— 只看根会把整封长信当成已读完。
+// 注入的 overflow:auto,正文在 body 里滚,根只剩注入的内边距那点余量 —— 选可滚范围大的那个,
+// 只看根会把整封长信当成已读完。
 function scrollingNode(doc) {
   const root = doc.scrollingElement || doc.documentElement
   const body = doc.body
-  const scrolls = node => node.scrollHeight > node.clientHeight + 2
-  return !scrolls(root) && body && body.clientHeight > 0 && scrolls(body) ? body : root
+  const range = node => node.scrollHeight - node.clientHeight
+  return body && body !== root && body.clientHeight > 0 && range(body) > Math.max(2, range(root)) ? body : root
+}
+
+// 滚动节点的可见区域(宿主视口坐标)。根就是整个框;body 的盒子是框内坐标,
+// 换算后裁到框内 —— 高度受限的 body 比框小,按整个框算步长会跳过内容。
+function clientBox(element, scroller) {
+  const frame = element.getBoundingClientRect()
+  const doc = scroller.ownerDocument
+  if (scroller === (doc.scrollingElement || doc.documentElement)) return { top: frame.top, bottom: frame.bottom }
+  const top = frame.top + (element.clientTop || 0) + scroller.getBoundingClientRect().top + (scroller.clientTop || 0)
+  return { top: Math.max(frame.top, top), bottom: Math.min(frame.bottom, top + scroller.clientHeight) }
 }
 
 defineExpose({ frameScroller })

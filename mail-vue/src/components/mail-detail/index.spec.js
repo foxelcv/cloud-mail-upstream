@@ -156,16 +156,43 @@ describe('MailDetail', () => {
             expect(wrap.scrollTop).toBe(550)
         })
 
+        // 滚动区还能滚 20px,但那只是边距:最后一块内容已经露出就算读完;内容底边还在下面就继续翻。
+        it('ends when the last content block is visible even if margins remain, and pages while it is not', async () => {
+            const wrapper = mountDetail()
+            await flushPromises()
+            const wrap = scrollState(outerWrap(wrapper), { clientHeight: 500, scrollHeight: 1500, scrollTop: 980 })
+            const blocks = [...wrapper.find('.content').element.children]
+            let bottom = 500
+            for (const block of blocks) block.getBoundingClientRect = () => ({ top: 0, bottom })
+            expect(wrapper.vm.pageScroll(1)).toBe('end')
+            bottom = 520
+            expect(wrapper.vm.pageScroll(1)).toBe('scrolled')
+        })
+
         it('pages inside the mail frame once it is in view', async () => {
             const wrapper = mountDetail()
             await flushPromises()
             const wrap = scrollState(outerWrap(wrapper), { clientHeight: 500, scrollHeight: 1500 })
             const element = scrollState(document.createElement('iframe'), { clientHeight: 400, scrollHeight: 400, top: 50 })
             const scroller = scrollState(document.createElement('div'), { clientHeight: 400, scrollHeight: 2000 })
-            frameState.value = { element, scroller }
+            frameState.value = { element, scroller, box: () => ({ top: 50, bottom: 450 }) }
             expect(wrapper.vm.pageScroll(1)).toBe('scrolled')
             expect(scroller.scrollTop).toBe(360)
             expect(wrap.scrollTop).toBe(0)
+        })
+
+        // 滚动的是高度受限的 body:步长按 body 露出的区域算,不按整个框。
+        it('pages by the visible box of the scrolling node, not the whole frame', async () => {
+            const wrapper = mountDetail()
+            await flushPromises()
+            const wrap = scrollState(outerWrap(wrapper), { clientHeight: 500, scrollHeight: 1500 })
+            const element = scrollState(document.createElement('iframe'), { clientHeight: 400, scrollHeight: 400, top: 50 })
+            const scroller = scrollState(document.createElement('div'), { clientHeight: 200, scrollHeight: 2000 })
+            // 整个框在视口内(50..450),但 body 的可见区域是 400..600,下半截还在视口外:先滚外层把它露出来。
+            frameState.value = { element, scroller, box: () => ({ top: 400, bottom: 600 }) }
+            expect(wrapper.vm.pageScroll(1)).toBe('scrolled')
+            expect(wrap.scrollTop).toBe(100)
+            expect(scroller.scrollTop).toBe(0)
         })
     })
 

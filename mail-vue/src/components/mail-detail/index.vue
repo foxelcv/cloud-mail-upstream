@@ -308,7 +308,7 @@ function pageScroll(direction) {
   if (!detail.value || !wrap) return 'busy'
   const found = rendererRef.value?.frameScroller?.() ?? null
   if (found === 'pending') return 'busy'
-  const frame = found && {...scrollState(found.element, found.scroller), contentHeight: contentHeight(found.scroller)}
+  const frame = found && {...scrollState(found.element, found.scroller), ...found.box(), contentHeight: contentHeight(found.scroller)}
   const plan = planPageStep({...scrollState(wrap), contentBottom: contentBottom()}, frame, direction)
   if (!plan) return 'end'
   const target = plan.target === 'frame' ? found.scroller : wrap

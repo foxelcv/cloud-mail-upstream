@@ -243,9 +243,9 @@ W3:
 顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
 
 - [x] T-11 增补 A:`planPageStep` + `MailDetail.pageScroll` + 全部邮件空格连读 + 键位放行 + 提示文案
-  **Evidence**: commit `892a3fc`(实现)+ R4 修复提交(见 T-13)· files `mail-vue/src/utils/mail-page-scroll.js:41`(planPageStep)、`components/mail-detail/index.vue:306`(pageScroll)、`components/safe-mail/index.vue:290`(frameScroller)、`views/all-email/index.vue:343,357`(readOn / readNext)、`utils/keyboard-guard.js:27`(Shift 仅放行空格)· AC 增补 A「成功状态」四条:一直按空格读完(翻页 + 到底换信)、Shift+空格上翻不换信、独立页 ↓ 后空格预览、未加载完不跳 · 变体扫描:`git grep -n "useMailKeyboard(\|toggleCurrent" -- mail-vue/src ':!*.spec.js'` 仅全部邮件使用,无残留
+  **Evidence**: commit `892a3fc`(实现)、`58c844b`(R4 修复)、R5 修复见 Update Log · verify `cd mail-vue; node node_modules/vitest/vitest.mjs run src/utils/mail-page-scroll.spec.js src/components/mail-detail/index.spec.js src/components/safe-mail/interaction.spec.js src/utils/keyboard-guard.spec.js src/views/all-email/index.spec.js` → 5 files passed, EXIT=0 · files `mail-vue/src/utils/mail-page-scroll.js:41`(planPageStep)、`components/mail-detail/index.vue:306`(pageScroll)、`components/safe-mail/index.vue:290`(frameScroller)、`views/all-email/index.vue:343,357`(readOn / readNext)、`utils/keyboard-guard.js:27`(Shift 仅放行空格)· AC 增补 A「成功状态」四条:一直按空格读完(翻页 + 到底换信)、Shift+空格上翻不换信、独立页 ↓ 后空格预览、未加载完不跳 · 变体扫描:`git grep -n "useMailKeyboard(\|toggleCurrent" -- mail-vue/src ':!*.spec.js'` 仅全部邮件使用,无残留
 - [x] T-12 增补 A:单测 + e2e(真实 Chrome)
-  **Evidence**: `cd mail-vue; node node_modules/vitest/vitest.mjs run` → Test Files 40 passed, Tests 568 passed, EXIT=0 · `cd tests/e2e; pnpm exec playwright test -c zz-local.config.js specs/all-mail-workbench.spec.js` → 10 passed, EXIT=0(Chrome 159)· 覆盖 AC:分栏长邮件翻页 + Shift+空格上翻 + 到底换信(`all-mail-workbench.spec.js:120`)、下分栏每步不越过已见区间(`:151`)、独立页短邮件一下换信(`:90`)、不点击 ↓ + 空格预览(`:188`,`--repeat-each=8` EXIT=0)
+  **Evidence**: commit `892a3fc`、`58c844b`(测试随实现同提交)· `cd mail-vue; node node_modules/vitest/vitest.mjs run` → Test Files 40 passed, Tests 572 passed, EXIT=0 · `cd tests/e2e; pnpm exec playwright test -c zz-local.config.js specs/all-mail-workbench.spec.js` → 11 passed, EXIT=0(Chrome 159)· body 滚动模板读到末段(`:188`;退回修复前版本 EXIT=1)· 覆盖 AC:分栏长邮件翻页 + Shift+空格上翻 + 到底换信(`all-mail-workbench.spec.js:120`)、下分栏每步不越过已见区间(`:151`)、独立页短邮件一下换信(`:90`)、不点击 ↓ + 空格预览(`:188`,`--repeat-each=8` EXIT=0)
 - [ ] T-13 增补 A:Codex 代码评审 → 修复 → 推送([skip ci])
 - [ ] T-14 增补 A:备份 → 部署 → 线上冒烟
 
@@ -288,3 +288,9 @@ W3:
   - #7 已加载末封按空格不再拉下一页 -> adopted(末封时调用列表现成的 loadMore)
   - #8 防抖中 Shift+空格提前换信 -> adopted(只有正向空格提交待选行)
   - 先红 8 例后绿;mail-vue 568 passed;工作台 e2e 10 passed。新增 e2e「不点击 ↓ + 空格」偶发失败:失败时 ↓ 后无当前行、无挡键浮层、焦点在 body;等 1 秒后 8/8 通过(不等 3/8 失败)。**已知限制**:页面刚渲染出首行的不到 1 秒内按 ↓ 可能被吞一次,再按即可;具体是加载期哪一步未定位(unverified),e2e 改为等网络空闲后再按。
+- 2026-12-30 代码评审 R5(codex,NEEDS_CHANGES,critical=1 important=2 minor=1,`code-review5.codex.md`):R4 的 #1 #2 #6 #7 #8 确认已修,#4 驳回被接受。
+  - C1 T-11 缺验证命令 / T-12 缺提交 -> adopted
+  - I1 R4 #5 原样本仍失败:根带注入的 8px 内边距也能滚 24px,永远选不到 body -> adopted(与 R4 #5 同一触发;改为选可滚范围大的节点,根剩余的只是内边距)
+  - I2 body 滚动时步长仍按整框几何 -> adopted(同一接缝,`frameScroller().box()` 给出滚动节点在宿主坐标的可见区)
+  - M1 组件测试没验 contentBottom 接线 -> adopted
+  - 新 e2e「body 滚动模板读到末段」:退回修复前两个文件 EXIT=1、修复后 EXIT=0;mail-vue 572 passed;工作台 e2e 11 passed。
