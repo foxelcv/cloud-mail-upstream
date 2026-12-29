@@ -330,3 +330,19 @@ describe('all-email keyboard', () => {
         expect(key('Enter').defaultPrevented).toBe(true)
     })
 })
+
+describe('all-email add mailbox entry', () => {
+    it.each([
+        [['*'], 0, 0, true], [['all-email:query'], 0, 0, false], [['account:add'], 0, 0, true],
+        [['*'], 1, 0, false], [['*'], 0, 1, false]
+    ])('perm %j addEmail=%i manyEmail=%i shown=%s', async (permKeys, addEmail, manyEmail, shown) => {
+        useUserStore().user = { userId: 1, permKeys }
+        useSettingStore().settings = { addEmail, manyEmail }
+        await mountView()
+        expect(wrapper.find('.add-mailbox').exists()).toBe(shown)
+        if (shown) {
+            await wrapper.find('.add-mailbox').trigger('click')
+            expect(useUiStore().addAccountOpen).toBe(true)
+        }
+    })
+})

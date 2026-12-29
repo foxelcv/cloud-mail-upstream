@@ -11,6 +11,7 @@ export const useUiStore = defineStore('ui', {
         foldersOpen: null,
         folderEditor: { open: false, id: null, name: '', emailIds: [] },
         accountShow: false,
+        addAccountOpen: false,
         backgroundLoading: true,
         changeNotice: 0,
         writerRef: null,
@@ -25,6 +26,9 @@ export const useUiStore = defineStore('ui', {
         }
     }),
     actions: {
+        openAddAccount() {
+            this.addAccountOpen = true
+        },
         openFolderEditor(folder, emailIds = []) {
             this.folderEditor = { open: true, id: folder?.folderId ?? null, name: folder?.name ?? '', emailIds }
         },

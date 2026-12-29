@@ -47,6 +47,11 @@
             </el-dropdown-menu>
           </template>
         </el-dropdown>
+        <ActionTip v-if="canAddMailbox" :label="t('addAccount')">
+          <button type="button" class="tool-button add-mailbox" :aria-label="t('addAccount')" @click="uiStore.openAddAccount()">
+            <Icon icon="ion:add-outline" width="22" height="22"/>
+          </button>
+        </ActionTip>
       </template>
     </emailScroll>
       </div>
@@ -113,6 +118,7 @@ import SplitHandle from "@/components/mail-detail/split-handle.vue";
 import {clampRatio, isCompactList, resolveViewMode, VIEW_MODES} from "@/utils/mail-view.js";
 import {useUiStore} from "@/store/ui.js";
 import {useAccountStore} from "@/store/account.js";
+import {hasPerm} from "@/perm/perm.js";
 import {useAllEmailStore} from "@/store/all-email.js";
 import {useEmailStore} from "@/store/email.js";
 import {
@@ -269,6 +275,9 @@ function jumpContent(email) {
 
 const uiStore = useUiStore();
 const accountStore = useAccountStore();
+
+const canAddMailbox = computed(() => hasPerm('account:add')
+    && settingStore.settings.addEmail === 0 && settingStore.settings.manyEmail === 0)
 
 const PANE_SOURCE = {mailbox: 'all-mail', delType: 'physics', showStar: false, showReply: false, showUnread: false}
 const VIEW_ICONS = {

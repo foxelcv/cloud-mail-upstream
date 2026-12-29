@@ -1,7 +1,7 @@
 <template>
   <div class="account-box">
     <div class="head-opt">
-      <Icon v-perm="'account:add'" class="icon add" icon="ion:add-outline" width="23" height="23" @click="add"/>
+      <Icon v-perm="'account:add'" class="icon add" icon="ion:add-outline" width="23" height="23" @click="uiStore.openAddAccount()"/>
       <Icon class="icon refresh" icon="ion:reload" width="18" height="18" @click="refresh"/>
     </div>
     <el-scrollbar class="scrollbar" ref="scrollbarRef">
@@ -73,47 +73,6 @@
       </div>
 
     </el-scrollbar>
-    <el-dialog v-model="showAdd" :title="$t('addAccount')">
-      <div class="container">
-        <el-input v-model="addForm.email" ref="addRef" type="text" :placeholder="$t('emailAccount')" autocomplete="off" @keyup.enter="submit">
-          <template #append>
-            <div @click.stop="openSelect">
-              <el-select
-                  ref="mySelect"
-                  v-model="addForm.suffix"
-                  :placeholder="$t('select')"
-                  class="select"
-              >
-                <el-option
-                    v-for="item in domainList"
-                    :key="item"
-                    :label="item"
-                    :value="item"
-                />
-              </el-select>
-              <div>
-                <span>{{ addForm.suffix }}</span>
-                <Icon class="setting-icon" icon="mingcute:down-small-fill" width="20" height="20"/>
-              </div>
-            </div>
-          </template>
-        </el-input>
-        <el-button class="btn" type="primary" @click="submit" :loading="addLoading"
-        >{{ $t('add') }}
-        </el-button>
-      </div>
-      <div
-          ref="turnstileContainer"
-          :key="turnstileContainerKey"
-          class="add-email-turnstile"
-          :class="verifyShow ? 'turnstile-show' : 'turnstile-hide'"
-          :data-sitekey="settingStore.settings.siteKey"
-          data-callback="onTurnstileSuccess"
-          data-error-callback="onTurnstileError"
-      >
-        <span style="font-size: 12px;color: #F56C6C" v-if="botJsError">{{ $t('verifyModuleFailed', {action: $t('add')}) }}</span>
-      </div>
-    </el-dialog>
     <el-dialog v-model="setNameShow" :title="$t('changeSender')">
       <div class="container">
         <el-input v-model="accountName" type="text" :placeholder="$t('sender')" autocomplete="off" @keyup.enter="setName">
@@ -127,18 +86,15 @@
 </template>
 <script setup>
 import {Icon} from "@iconify/vue";
-import {computed, nextTick, reactive, ref, watch} from "vue";
+import {reactive, ref, watch} from "vue";
 import {
   accountList,
-  accountAdd,
   accountDelete,
   accountSetName,
   accountSetAllReceive,
   accountSetAsTop
 } from "@/request/account.js";
 import {sleep} from "@/utils/time-utils.js"
-import {isEmail} from "@/utils/verify-utils.js";
-import {useSettingStore} from "@/store/setting.js";
 import {useAccountStore} from "@/store/account.js";
 import {useEmailStore} from "@/store/email.js";
 import {useUserStore} from "@/store/user.js";
@@ -146,102 +102,38 @@ import {hasPerm} from "@/perm/perm.js"
 import {useI18n} from "vue-i18n";
 import {AccountAllReceiveEnum} from "@/enums/account-enum.js";
 import {useCopyWithFallback} from "@/composables/useCopyWithFallback.js"
-import {reloadTurnstileScript} from "@/utils/turnstile-script.js";
+import {useUiStore} from "@/store/ui.js";
 
 const {t} = useI18n();
 const {copy} = useCopyWithFallback()
 const userStore = useUserStore();
 const accountStore = useAccountStore();
-const settingStore = useSettingStore();
+const uiStore = useUiStore();
 const emailStore = useEmailStore();
-const showAdd = ref(false)
-const addLoading = ref(false);
-const domainList = computed(() => settingStore.domainList)
 const accounts = reactive([])
 const noLoading = ref(false)
 const loading = ref(false)
 const followLoading = ref(false);
-const verifyShow = ref(false)
 const setNameShow = ref(false)
 const setNameLoading = ref(false)
 const accountName = ref(null)
-const addRef = ref({})
 const scrollbarRef = ref({})
 let account = null
-let turnstileId = null
-const botJsError = ref(false)
-let verifyToken = ''
-let verifyErrorCount = 0
-let turnstileRecoveryAttempted = false
-const turnstileContainer = ref(null)
-const turnstileContainerKey = ref(0)
 let first = true
-const addForm = reactive({
-  email: '',
-  suffix: settingStore.domainList[0]
-})
 let skeletonRows = 10
 const queryParams = {
   size: 30
 }
 
-const mySelect = ref()
-
 if (hasPerm('account:query')) {
   getAccountList()
 }
 
-watch(() => settingStore.domainList, (list) => {
-  if (!addForm.suffix && list.length > 0) {
-    addForm.suffix = list[0]
-  }
-}, {immediate: true})
-
-
-const openSelect = () => {
-  mySelect.value.toggleMenu()
-}
-
-async function recoverTurnstile() {
-  if (turnstileRecoveryAttempted) return
-  turnstileRecoveryAttempted = true
-  botJsError.value = false
-  verifyToken = ''
-  turnstileId = null
-  turnstileContainerKey.value++
-  try {
-    const api = await reloadTurnstileScript()
-    await nextTick()
-    if (!showAdd.value || !turnstileContainer.value) return
-    turnstileId = api.render(turnstileContainer.value)
-  } catch (error) {
-    botJsError.value = true
-    console.warn('Turnstile recovery failed', error)
-  } finally {
-    turnstileRecoveryAttempted = false
-  }
-}
-
-window.onTurnstileError = (e) => {
-  if (verifyErrorCount >= 4) {
-    return
-  }
-  verifyErrorCount++
-  console.warn('人机验加载失败', e)
-  setTimeout(() => {
-    nextTick(() => {
-      if (!turnstileId) {
-        turnstileId = window.turnstile.render('.add-email-turnstile')
-      } else {
-        window.turnstile.reset(turnstileId);
-      }
-    })
-  }, 1500)
-};
-
-window.onTurnstileSuccess = (token) => {
-  verifyToken = token;
-};
+// 新邮箱由全局弹窗创建。首页还在请求时不插入,它会随响应一起回来。
+watch(() => accountStore.addedAccount, account => {
+  if (!account || (accounts.length === 0 && loading.value)) return
+  if (!accounts.some(item => item.accountId === account.accountId)) accounts.push(account)
+})
 
 function getSkeletonRows() {
   if (accounts.length > 20) return skeletonRows = 20
@@ -356,14 +248,6 @@ function changeAccount(account) {
   accountStore.currentAccount = account
 }
 
-function add() {
-  addForm.suffix = addForm.suffix || settingStore.domainList[0]
-  showAdd.value = true
-  setTimeout(() => {
-    addRef.value.focus()
-  }, 100)
-}
-
 function setAsTop(account, index) {
   accountSetAsTop(account.accountId).then(() => {
     ElMessage({
@@ -439,97 +323,6 @@ function getAccountList() {
   })
 }
 
-
-function submit() {
-
-  if (addLoading.value) return
-
-  if (!addForm.email) {
-    ElMessage({
-      message: t('emptyEmailMsg'),
-      type: "error",
-      plain: true
-    })
-    return
-  }
-
-  if (addForm.email.length < settingStore.settings.minEmailPrefix) {
-    ElMessage({
-      message: t('minEmailPrefix', {msg: settingStore.settings.minEmailPrefix}),
-      type: 'error',
-      plain: true,
-    })
-    return
-  }
-
-  if (!isEmail(addForm.email + addForm.suffix)) {
-    ElMessage({
-      message: t('notEmailMsg'),
-      type: "error",
-      plain: true
-    })
-    return
-  }
-
-  if (!verifyToken && (settingStore.settings.addEmailVerify === 0 || (settingStore.settings.addEmailVerify === 2 && settingStore.settings.addVerifyOpen))) {
-    if (turnstileRecoveryAttempted) return
-    if (!verifyShow.value) {
-      verifyShow.value = true
-      nextTick(() => {
-        if (!turnstileId) {
-          try {
-            turnstileId = window.turnstile.render('.add-email-turnstile')
-          } catch (e) {
-            botJsError.value = true
-            console.log('人机验证js加载失败')
-            recoverTurnstile()
-          }
-        } else {
-          window.turnstile.reset('.add-email-turnstile')
-        }
-      })
-    } else if (botJsError.value) {
-      recoverTurnstile()
-    } else {
-      ElMessage({
-        message: t('botVerifyMsg'),
-        type: "error",
-        plain: true
-      })
-    }
-    return;
-  }
-
-  addLoading.value = true
-  accountAdd(addForm.email + addForm.suffix, verifyToken).then(account => {
-    addLoading.value = false
-    addForm.email = ''
-    accounts.push(account)
-    verifyToken = ''
-    settingStore.settings.addVerifyOpen = account.addVerifyOpen
-    ElMessage({
-      message: t('addSuccessMsg'),
-      type: "success",
-      plain: true
-    })
-    verifyShow.value = false
-    showAdd.value = false
-    userStore.refreshUserInfo()
-  }).catch(res => {
-    if (res.code === 400) {
-      verifyToken = ''
-      if (turnstileId) {
-        window.turnstile.reset(turnstileId)
-      } else {
-        nextTick(() => {
-          turnstileId = window.turnstile.render('.add-email-turnstile')
-        })
-      }
-      verifyShow.value = true
-    }
-    addLoading.value = false
-  })
-}
 </script>
 <style>
 path[fill="#ffdda1"] {
@@ -653,17 +446,6 @@ path[fill="#ffdda1"] {
 }
 
 
-.setting-icon {
-  position: relative;
-  top: 6px;
-}
-
-:deep(.el-input-group__append) {
-  padding: 0 !important;
-  padding-left: 8px !important;
-  background: var(--el-bg-color);
-}
-
 :deep(.el-dialog) {
   width: 400px !important;
   @media (max-width: 440px) {
@@ -673,31 +455,9 @@ path[fill="#ffdda1"] {
   }
 }
 
-.select {
-  position: absolute;
-  right: 30px;
-  width: 100px;
-  opacity: 0;
-  pointer-events: none;
-}
-
 :deep(.el-pagination .el-select) {
   width: 100px;
   background: var(--el-bg-color);
-}
-
-.add-email-turnstile {
-  margin-top: 15px;
-}
-
-.turnstile-show {
-  opacity: 1;
-}
-
-.turnstile-hide {
-  opacity: 0;
-  pointer-events: none;
-  position: fixed;
 }
 
 </style>
