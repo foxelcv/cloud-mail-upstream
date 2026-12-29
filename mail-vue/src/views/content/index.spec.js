@@ -20,6 +20,8 @@ vi.mock('element-plus', () => {
         ElAlert: slotStub,
         ElScrollbar: { template: '<div class="el-scrollbar-stub"><slot /></div>' },
         ElImageViewer: slotStub,
+        ElTag: slotStub,
+        ElTooltip: slotStub,
         ElButton: { template: '<button type="button"><slot /></button>' }
     }
 })

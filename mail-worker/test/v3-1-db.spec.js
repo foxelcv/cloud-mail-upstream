@@ -122,7 +122,10 @@ describe('shareBaseDB mail share migration', () => {
 			env.db.prepare("DELETE FROM role_perm WHERE perm_id IN (37, 38) OR perm_id IN (SELECT perm_id FROM perm WHERE perm_key = 'share:manage')"),
 			env.db.prepare("DELETE FROM perm WHERE perm_id IN (37, 38) OR perm_key = 'share:manage'"),
 			env.db.prepare("INSERT INTO perm (perm_id, name, perm_key, pid, type, sort) VALUES (37, '分享管理', 'share:manage', 0, 2, 7)"),
-			env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (1, 37), (77, 37)')
+			env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (1, 37), (77, 37)'),
+			// v3_7DB 的权限 INSERT 与下面两列在同一个批次里,列已存在时整批跳过;退回 3.7 之前。
+			env.db.prepare('ALTER TABLE setting DROP COLUMN trash_clean_days'),
+			env.db.prepare('ALTER TABLE role DROP COLUMN folder_count')
 		]);
 
 		await dbInit.init({ env });

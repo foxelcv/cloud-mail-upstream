@@ -42,6 +42,11 @@ beforeAll(async () => {
 
 const BEGIN_TX_RE = /BEGIN TRANSACTION|SAVEPOINT|state\.storage\.transaction/i;
 
+// drizzle 0.45 起把驱动错误包成 DrizzleQueryError,D1 的原文在 cause 里。
+function errorText(err) {
+	return [err?.message, err?.cause?.message].filter(Boolean).join(' ') || String(err);
+}
+
 describe('D1 drizzle .transaction() is unusable (T-02 / AC-SHARE-15)', () => {
 	it('rejects SQL BEGIN before the callback runs', async () => {
 		let sawCallback = false;
@@ -56,7 +61,7 @@ describe('D1 drizzle .transaction() is unusable (T-02 / AC-SHARE-15)', () => {
 
 		expect(sawCallback).toBe(false);
 		expect(thrown).toBeTruthy();
-		expect(String(thrown.message || thrown)).toMatch(BEGIN_TX_RE);
+		expect(errorText(thrown)).toMatch(BEGIN_TX_RE);
 	});
 
 	it('leaves no orphan row after insert then a later failure (batch rollback)', async () => {
@@ -74,7 +79,7 @@ describe('D1 drizzle .transaction() is unusable (T-02 / AC-SHARE-15)', () => {
 		}
 
 		expect(thrown).toBeTruthy();
-		expect(String(thrown.message || thrown)).toMatch(/no such table|D1_ERROR/i);
+		expect(errorText(thrown)).toMatch(/no such table|D1_ERROR/i);
 		expect(await countMarker(marker)).toBe(0);
 	});
 });
@@ -142,7 +147,7 @@ describe('window snapshot MAX + INSERT (AC-SHARE-06)', () => {
 		}
 
 		expect(sawCallback).toBe(false);
-		expect(String(thrown.message || thrown)).toMatch(BEGIN_TX_RE);
+		expect(errorText(thrown)).toMatch(BEGIN_TX_RE);
 	});
 });
 
@@ -197,7 +202,7 @@ describe('D1 batch() fallback (AC-SHARE-15 without interactive tx)', () => {
 		}
 
 		expect(thrown).toBeTruthy();
-		expect(String(thrown.message || thrown)).toMatch(/no such table|D1_ERROR/i);
+		expect(errorText(thrown)).toMatch(/no such table|D1_ERROR/i);
 		expect(await countMarker(marker)).toBe(0);
 	});
 
@@ -243,7 +248,7 @@ describe('surprises worth writing down', () => {
 		}
 
 		expect(sawCallback).toBe(false);
-		expect(String(thrown.message || thrown)).toMatch(BEGIN_TX_RE);
+		expect(errorText(thrown)).toMatch(BEGIN_TX_RE);
 	});
 
 	it('raw BEGIN is rejected on this Miniflare D1 with the same D1_ERROR', async () => {
@@ -255,6 +260,6 @@ describe('surprises worth writing down', () => {
 		}
 
 		expect(thrown).toBeTruthy();
-		expect(String(thrown.message || thrown)).toMatch(BEGIN_TX_RE);
+		expect(errorText(thrown)).toMatch(BEGIN_TX_RE);
 	});
 });
