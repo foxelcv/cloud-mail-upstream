@@ -66,3 +66,11 @@ describe('mail list shortcut guard', () => {
         expect(allowMailKey(press(own), own)).toBe(false)
     })
 })
+
+describe('a layer that is already closing', () => {
+    it('no longer blocks the key', () => {
+        document.body.innerHTML = '<div class="el-dropdown__popper el-zoom-in-top-leave-active"></div>'
+        expect(allowMailKey(press(document.body, 'ArrowDown'))).toBe(true)
+        document.body.innerHTML = ''
+    })
+})

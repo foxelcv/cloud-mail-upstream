@@ -43,7 +43,7 @@ const props = defineProps({
   url: { type: String, required: true },
   titleId: { type: String, default: 'link-confirm-title' }
 })
-const emit = defineEmits(['cancel'])
+const emit = defineEmits(['cancel', 'opened'])
 
 const { t, te } = useI18n()
 const { copy, selectableRef } = useCopyWithFallback()
@@ -83,6 +83,7 @@ function bindSelectable(el) {
 
 function go() {
   window.open(parsed.value.href, '_blank', 'noopener,noreferrer')
+  emit('opened')
 }
 
 async function copyUrl() {

@@ -10,7 +10,7 @@
         tabindex="-1"
         @keydown="onKeydown"
       >
-        <LinkConfirmPanel :url="url" :title-id="titleId" @cancel="emit('close')" />
+        <LinkConfirmPanel :url="url" :title-id="titleId" @cancel="emit('close')" @opened="emit('close')" />
       </div>
     </div>
   </Teleport>

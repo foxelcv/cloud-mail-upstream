@@ -8,6 +8,8 @@ const LAYERS = '[role="dialog"], [role="alertdialog"], .el-message-box, .el-imag
 
 function isShown(element) {
     for (let node = element; node && node !== document.body; node = node.parentElement) {
+        // 正在播放收起动画的浮层已经关了,不能再吞掉这一下按键。
+        if ([...node.classList].some(name => name.endsWith('-leave-active'))) return false
         const style = getComputedStyle(node)
         if (style.display === 'none' || style.visibility === 'hidden') return false
         if (node.getAttribute('aria-hidden') === 'true') return false

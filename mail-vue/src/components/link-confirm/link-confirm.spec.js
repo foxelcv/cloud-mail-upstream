@@ -66,6 +66,14 @@ describe('LinkConfirmPanel', () => {
 })
 
 describe('LinkConfirmDialog', () => {
+    it('gets out of the way once the link has been opened', () => {
+        vi.spyOn(window, 'open').mockImplementation(() => null)
+        const wrapper = mountWith(LinkConfirmDialog, { url: 'https://ex.test/' })
+        document.querySelector('[data-link-go]').click()
+        expect(window.open).toHaveBeenCalledTimes(1)
+        expect(wrapper.emitted('close')).toHaveLength(1)
+    })
+
     it('is a modal dialog that takes focus, traps Tab and closes on Escape', async () => {
         const opener = document.body.appendChild(document.createElement('button'))
         opener.focus()
