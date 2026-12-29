@@ -183,7 +183,7 @@ describe('AC-LIFE-07 scheduled share cleanup', () => {
 		const existingJobs = [
 			vi.spyOn(verifyRecordService, 'clearRecord'),
 			vi.spyOn(userService, 'resetDaySendCount'),
-			vi.spyOn(emailService, 'completeReceiveAll'),
+			vi.spyOn(emailService, 'autoClean'),
 			vi.spyOn(oauthService, 'clearNoBindOathUser')
 		];
 

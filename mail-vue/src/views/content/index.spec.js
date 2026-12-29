@@ -4,10 +4,12 @@ import { createPinia, setActivePinia } from 'pinia'
 import { createI18n } from 'vue-i18n'
 import { useEmailStore } from '@/store/email.js'
 import { useSettingStore } from '@/store/setting.js'
+import { useUserStore } from '@/store/user.js'
 import en from '@/i18n/en.js'
 
 vi.mock('vue-router', () => ({
-    useRouter: () => ({ back: vi.fn() })
+    useRouter: () => ({ back: vi.fn(), replace: vi.fn(), currentRoute: { value: {} } }),
+    useRoute: () => ({ params: { mailbox: 'inbox' }, fullPath: '/inbox/messages' })
 }))
 
 vi.mock('element-plus', () => {
@@ -28,7 +30,9 @@ vi.mock('@iconify/vue', () => ({
 
 vi.mock('@/request/email.js', () => ({
     emailDelete: vi.fn(),
-    emailRead: vi.fn()
+    emailRead: vi.fn(() => Promise.resolve()),
+    trashDelete: vi.fn(),
+    emailMessage: vi.fn()
 }))
 
 vi.mock('@/request/star.js', () => ({
@@ -39,6 +43,22 @@ vi.mock('@/request/star.js', () => ({
 vi.mock('@/request/all-email.js', () => ({
     allEmailDelete: vi.fn()
 }))
+
+vi.mock('@/components/email-scroll/action-tip.vue', () => ({
+    default: { template: '<span><slot /></span>' }
+}))
+
+vi.mock('@/components/email-scroll/folder-menu.vue', () => ({
+    default: { template: '<span />' }
+}))
+
+vi.mock('@/composables/useMailActions.js', () => ({
+    useMailActions: () => ({ changeMail: vi.fn(), restoreMail: vi.fn(), moveMessages: vi.fn(), moving: false })
+}))
+
+// jsdom 没有 ResizeObserver / Range 布局;上游用它们判断发件人是否换行。
+globalThis.ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} }
+Range.prototype.getBoundingClientRect ??= () => ({ width: 0 })
 
 setActivePinia(createPinia())
 const { default: ContentView } = await import('@/views/content/index.vue')
@@ -91,7 +111,12 @@ function sampleEmail(overrides = {}) {
 function mountContent(emailOverrides = {}) {
     const pinia = createPinia()
     setActivePinia(pinia)
-    useEmailStore().contentData.email = sampleEmail(emailOverrides)
+    useUserStore().user = { userId: 1, permKeys: ['*'] }
+    // 上游 3.7 起列表只带邮件头,正文与附件来自详情缓存。
+    const { content, text, attList, ...summary } = sampleEmail(emailOverrides)
+    const store = useEmailStore()
+    store.contentData.email = summary
+    store.details.set('mail:' + summary.emailId, { ...summary, content, text, attList })
     useSettingStore().settings.r2Domain = 'cdn.example.com'
     const i18n = createI18n({
         legacy: false,

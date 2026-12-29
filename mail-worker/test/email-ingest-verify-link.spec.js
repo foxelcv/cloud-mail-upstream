@@ -1,8 +1,8 @@
 import { describe, it, expect, vi } from 'vitest';
 import { insertWithVerifyLinkFallback } from '../src/email/email.js';
 
-// 决策卡 §3.3 第 2 条:v3_4DB 迁移由人工访问 init 端点触发,**不随部署自动执行**。
-// 「迁移未跑 + 新代码已上」是真实可达的窗口,此时 email 表还没有 verify_link 列。
+// 决策卡 §3.3 第 2 条:email 表可能还没有 verify_link 列(回滚、手工恢复数据库后,
+// KV 里的配置版本与 D1 实际结构不一致)。
 // 邮件本身比提取结果重要 —— 该窗口内必须丢掉提取结果保住邮件,而不是反过来。
 
 const baseParams = () => ({ toEmail: 'user@example.com', code: '483920', verifyLink: 'https://example.com/verify' });

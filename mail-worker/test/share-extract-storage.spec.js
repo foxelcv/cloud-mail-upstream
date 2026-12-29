@@ -15,9 +15,9 @@ async function columnInfo(table) {
 	return Object.fromEntries((rows.results || []).map((r) => [r.name, r]));
 }
 
-// v3_4DB:提取管线的链接字段。迁移由人工访问 `GET /api/init/{jwt_secret}` 触发,
-// 每次升级都会再点一次同一个链接,所以「重复跑」是常态路径而不是假想场景。
-describe('v3_4DB DDL (决策卡 §3.3 · expand-only)', () => {
+// 提取管线的链接字段。迁移随 SETTING_VERSION 变化自动执行,每次升级都会整套重跑,
+// 所以「重复跑」是常态路径而不是假想场景。
+describe('forkVerifyLinkDB DDL (决策卡 §3.3 · expand-only)', () => {
 	it('adds email.verify_link with the same shape as the existing code column', async () => {
 		const cols = await columnInfo('email');
 
@@ -34,8 +34,8 @@ describe('v3_4DB DDL (决策卡 §3.3 · expand-only)', () => {
 		const before = await columnInfo('email');
 		const beforeNames = Object.keys(before);
 
-		await dbInit.v3_4DB(c);
-		await dbInit.v3_4DB(c);
+		await dbInit.forkVerifyLinkDB(c);
+		await dbInit.forkVerifyLinkDB(c);
 
 		const after = await columnInfo('email');
 		expect(Object.keys(after)).toEqual(beforeNames);
@@ -44,7 +44,7 @@ describe('v3_4DB DDL (决策卡 §3.3 · expand-only)', () => {
 
 	it('is registered in init() so a real upgrade actually runs it', async () => {
 		const source = await import('../src/init/init.js?raw');
-		expect(source.default).toContain('await this.v3_4DB(c);');
+		expect(source.default).toContain('await this.forkVerifyLinkDB(c);');
 	});
 });
 

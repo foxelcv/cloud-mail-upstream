@@ -1,16 +1,16 @@
+import { errorDetails } from '../error/error-details';
 import PostalMime from 'postal-mime';
 import emailService from '../service/email-service';
 import accountService from '../service/account-service';
 import settingService from '../service/setting-service';
-import attService from '../service/att-service';
-import constant from '../const/constant';
-import fileUtils from '../utils/file-utils';
 import { emailConst, isDel, settingConst } from '../const/entity-const';
 import emailUtils from '../utils/email-utils';
 import roleService from '../service/role-service';
 import userService from '../service/user-service';
 import telegramService from '../service/telegram-service';
 import aiService from '../service/ai-service';
+import webhookService from '../service/webhook-service';
+import { notifyMailWs } from '../websocket/notify';
 
 export async function email(message, env, ctx) {
 
@@ -22,6 +22,10 @@ export async function email(message, env, ctx) {
 			tgBotStatus,
 			forwardStatus,
 			forwardEmail,
+			webhookStatus,
+			webhookUrl,
+			webhookRetry,
+			webhookSecret,
 			ruleEmail,
 			ruleType,
 			r2Domain,
@@ -57,7 +61,14 @@ export async function email(message, env, ctx) {
 			return;
 		}
 
-		const account = await accountService.selectByEmailIncludeDel({ env: env }, message.to);
+		let account = await accountService.selectByEmailIncludeDel({ env: env }, message.to);
+
+		if (!account) {
+			const baseEmail = emailUtils.getBaseEmail(message.to);
+			if (baseEmail && baseEmail !== message.to) {
+				account = await accountService.selectByEmailIncludeDel({ env: env }, baseEmail);
+			}
+		}
 
 		if (!account && noRecipient === settingConst.noRecipient.CLOSE) {
 			message.setReject('Recipient not found');
@@ -93,12 +104,14 @@ export async function email(message, env, ctx) {
 
 		const toName = email.to.find(item => item.address === message.to)?.name || '';
 		const { code, link } = await aiService.extract({ env }, email, { aiCode, aiCodeFilter });
+		const fromAddress = email.from?.address || '';
 
 		const params = {
 			toEmail: message.to,
 			toName: toName,
-			sendEmail: email.from.address,
-			name: email.from.name || emailUtils.getName(email.from.address),
+			sendEmail: fromAddress,
+			name: email.from?.name || emailUtils.getName(fromAddress),
+			senderEmail: message.from || '',
 			subject: email.subject,
 			code,
 			verifyLink: link,
@@ -112,53 +125,25 @@ export async function email(message, env, ctx) {
 			messageId: email.messageId,
 			userId: account ? account.userId : 0,
 			accountId: account ? account.accountId : 0,
-			isDel: isDel.DELETE,
-			status: emailConst.status.SAVING
+			isDel: isDel.NORMAL,
+			status: account ? emailConst.status.RECEIVE : emailConst.status.NOONE
 		};
 
-		const attachments = [];
-		const cidAttachments = [];
-
-		for (let item of email.attachments) {
-			let attachment = { ...item };
-			attachment.key = constant.ATTACHMENT_PREFIX + await fileUtils.getBuffHash(attachment.content) + fileUtils.getExtFileName(item.filename);
-			attachment.size = item.content.length ?? item.content.byteLength;
-			attachments.push(attachment);
-			if (attachment.contentId) {
-				cidAttachments.push(attachment);
-			}
-		}
-
-		let emailRow = await insertWithVerifyLinkFallback(
-			row => emailService.receive({ env }, row, cidAttachments, r2Domain),
+		const emailRow = await insertWithVerifyLinkFallback(
+			row => emailService.receive({ env }, row, email.attachments, r2Domain),
 			params
 		);
 
-		attachments.forEach(attachment => {
-			attachment.emailId = emailRow.emailId;
-			attachment.userId = emailRow.userId;
-			attachment.accountId = emailRow.accountId;
-		});
-
-		try {
-			if (attachments.length > 0) {
-				await attService.addAtt({ env }, attachments);
-			}
-		} catch (e) {
-			console.error(e);
-		}
-
-		emailRow = await emailService.completeReceive({ env }, account ? emailConst.status.RECEIVE : emailConst.status.NOONE, emailRow.emailId);
-
+		// 有账号才推个人收件箱；无人收件（无 account / userId=0）只推全部邮件。
+		notifyMailWs(env, ctx, emailRow);
 
 		if (ruleType === settingConst.ruleType.RULE) {
-
-			const emails = ruleEmail.split(',');
-
-			if (!emails.includes(message.to)) {
+			if (!emailService.matchForwardRule({
+				ruleEmail,
+				userEmail: userRow?.email
+			})) {
 				return;
 			}
-
 		}
 
 		//转发到TG
@@ -176,23 +161,28 @@ export async function email(message, env, ctx) {
 				try {
 					await message.forward(email);
 				} catch (e) {
-					console.error(`转发邮箱 ${email} 失败：`, e);
+					console.error({ operation: 'email.forward', ...errorDetails(e) });
 				}
 
 			}));
 
 		}
 
+		//转发到 Webhook
+		if (webhookStatus === settingConst.webhookStatus.OPEN && webhookUrl) {
+			await webhookService.sendEmail({ env }, emailRow, webhookUrl, webhookRetry, webhookSecret);
+		}
+
 	} catch (e) {
-		console.error('邮件接收异常: ', e);
+		console.error({ operation: 'email.receive', ...errorDetails(e) });
 		throw e
 	}
 }
 
 /**
- * `verify_link` 是 v3_4DB 新增的列,而本项目的迁移由人工访问 `GET /api/init/{jwt_secret}`
- * 触发,不随部署自动执行(决策卡 §3.3)。于是「新代码已上、迁移还没跑」是一个真实可达的
- * 窗口,窗口内这一列并不存在,整条 INSERT 会失败 —— 连带把邮件本身丢掉。
+ * `verify_link` 是本 fork 的列。迁移虽随首个请求自动执行,但 KV 里的配置版本与 D1 的实际
+ * 结构仍可能短暂不一致(例如回滚、手工恢复数据库后),这时整条 INSERT 会失败 —— 连带把
+ * 邮件本身丢掉。
  *
  * 邮件比提取结果重要,所以这里只丢提取结果:降级成不带该列再写一次。降级后仍失败就如实
  * 抛出(那已经不是这一列的问题),没有 `verifyLink` 可丢时不做无意义的重试。
@@ -204,7 +194,7 @@ export async function insertWithVerifyLinkFallback(insert, params) {
 		if (!params.verifyLink) {
 			throw e;
 		}
-		console.error('verify_link 写入失败，降级为不带该列重试（迁移可能尚未执行）: ', e);
+		console.error('verify_link 写入失败，降级为不带该列重试（该列可能尚未建好）: ', e);
 		const { verifyLink, ...withoutVerifyLink } = params;
 		return await insert(withoutVerifyLink);
 	}

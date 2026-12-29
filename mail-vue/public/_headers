@@ -4,6 +4,10 @@
   Cache-Control: public, max-age=604800, immutable
 /image/*
   Cache-Control: public, max-age=604800, immutable
+/fonts/*
+  Cache-Control: public, max-age=604800, immutable
+/mail.png
+  Cache-Control: public, max-age=604800
 
 # /s/<lid> share shell (AC-LEAK-02 / AC-LEAK-03 / AC-LEAK-04).
 # Splat matches the request path, including SPA fallback to index.html.

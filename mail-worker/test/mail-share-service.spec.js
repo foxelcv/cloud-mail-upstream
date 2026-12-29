@@ -2,6 +2,8 @@ import { env, SELF } from 'cloudflare:test';
 import { afterEach, describe, expect, it } from 'vitest';
 import { emailConst, isDel } from '../src/const/entity-const';
 import KvConst from '../src/const/kv-const';
+import constant from '../src/const/constant';
+import cache from '../src/infra/cache';
 import jwtUtils from '../src/utils/jwt-utils';
 import shareAuthService from '../src/service/share-auth-service';
 import { decryptShareSec } from '../src/security/share-sec-cipher';
@@ -1682,7 +1684,7 @@ const OWNER_EMAIL = 't13-owner@example.com';
 // T-15：`/mailShare/list` 在 `requirePermsExact` 里，所以 HTTP 用例的 Owner 必须真的
 // 持有 `share:manage`（`user.type` 即 role_id）。新加的 get/update/delete 三条尚未进
 // 那张表（归 T-17），本 helper 一并授权，等 T-17 收编后无需再改。
-const SHARE_PERM_ID = 37;
+const SHARE_PERM_ID = 1000;
 const SHARE_ROLE_ID = 98;
 
 async function ownerJwt() {
@@ -1706,8 +1708,8 @@ async function ownerJwt() {
 		VALUES (?, ?, ?, 'x', 'x', 0, 0)
 	`).bind(USER_A, OWNER_EMAIL, SHARE_ROLE_ID).run();
 	const token = crypto.randomUUID();
-	const jwt = await jwtUtils.generateToken({ env }, { userId: USER_A, token });
-	await env.kv.put(KvConst.AUTH_INFO + USER_A, JSON.stringify({
+	const jwt = await jwtUtils.generateToken({ env }, { userId: USER_A, token, gen: constant.AUTH_GEN });
+	await cache({ env }).put(KvConst.AUTH_INFO + USER_A, JSON.stringify({
 		tokens: [token],
 		user: { userId: USER_A, email: OWNER_EMAIL },
 		refreshTime: new Date().toISOString()

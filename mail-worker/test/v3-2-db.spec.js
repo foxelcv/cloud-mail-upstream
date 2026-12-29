@@ -93,7 +93,7 @@ afterEach(() => {
 	vi.restoreAllMocks();
 });
 
-describe('v3_2DB DDL (design.md Data Models · expand-only)', () => {
+describe('shareBindingDB DDL (design.md Data Models · expand-only)', () => {
 	it('adds the 11 new mail_share columns and keeps every legacy column', async () => {
 		const cols = await columnInfo('mail_share');
 
@@ -165,9 +165,9 @@ describe('v3_2DB DDL (design.md Data Models · expand-only)', () => {
 	});
 });
 
-// v3_3DB:sec 密文持久化的两列。迁移由人工访问 `GET /api/init/{jwt_secret}` 触发,
-// 所以「重复跑」不是假想场景 —— 运维每次升级都会再点一次同一个链接。
-describe('v3_3DB DDL (ADR-share-credential-recoverability · expand-only)', () => {
+// sec 密文持久化的两列。迁移随 SETTING_VERSION 变化自动执行,每次升级都会整套重跑,
+// 所以「重复跑」不是假想场景。
+describe('shareCredentialDB DDL (ADR-share-credential-recoverability · expand-only)', () => {
 	it('adds sec_cipher and kek_kid as nullable text and touches nothing else', async () => {
 		const cols = await columnInfo('mail_share');
 
@@ -192,8 +192,8 @@ describe('v3_3DB DDL (ADR-share-credential-recoverability · expand-only)', () =
 		const before = await columnInfo('mail_share');
 		const beforeNames = Object.keys(before);
 
-		await dbInit.v3_3DB(c);
-		await dbInit.v3_3DB(c);
+		await dbInit.shareCredentialDB(c);
+		await dbInit.shareCredentialDB(c);
 
 		const after = await columnInfo('mail_share');
 		expect(Object.keys(after)).toEqual(beforeNames);
@@ -208,7 +208,7 @@ describe('v3_3DB DDL (ADR-share-credential-recoverability · expand-only)', () =
 		await env.db.prepare('UPDATE mail_share SET sec_cipher = ?, kek_kid = ? WHERE share_id = ?')
 			.bind('v1:k1:nonce:ct', 'k1', shareId).run();
 
-		await dbInit.v3_3DB(c);
+		await dbInit.shareCredentialDB(c);
 
 		const row = await env.db.prepare('SELECT sec_cipher, kek_kid FROM mail_share WHERE share_id = ?')
 			.bind(shareId).first();
@@ -217,7 +217,7 @@ describe('v3_3DB DDL (ADR-share-credential-recoverability · expand-only)', () =
 	});
 });
 
-describe('v3_2DB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
+describe('shareBindingDB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
 	it('backfills exactly one Binding for a legal v3_1 row and preserves access_count', async () => {
 		const userId = nextId();
 		const accountId = await insertAccount({ accountId: nextId(), userId });
@@ -228,7 +228,7 @@ describe('v3_2DB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
 			windowStartEmailId: 4242,
 		});
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 
 		const rows = await bindings(shareId);
 		expect(rows).toHaveLength(1);
@@ -255,7 +255,7 @@ describe('v3_2DB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
 		const missingShare = await insertLegacyShare({ userId: ownerId, accountId: missingAccountId, accessCount: 9 });
 
 		const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 
 		for (const [shareId, expectedCount] of [[deletedShare, 3], [mismatchShare, 5], [missingShare, 9]]) {
 			const row = await share(shareId);
@@ -288,12 +288,12 @@ describe('v3_2DB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
 		const legalShare = await insertLegacyShare({ userId: ownerId, accountId: liveAccountId, accessCount: 11 });
 		const dirtyShare = await insertLegacyShare({ userId: ownerId, accountId: deadAccountId, accessCount: 12 });
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 		const firstBinding = (await bindings(legalShare))[0];
 		const firstRevoked = (await share(dirtyShare)).revoked_at;
 
-		await dbInit.v3_2DB(c);
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
+		await dbInit.shareBindingDB(c);
 
 		const afterBindings = await bindings(legalShare);
 		expect(afterBindings).toHaveLength(1);
@@ -314,7 +314,7 @@ describe('v3_2DB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
 		const accountId = await insertAccount({ accountId: nextId(), userId: ownerId });
 		const shareId = await insertLegacyShare({ userId: ownerId, accountId, status: 'REVOKED' });
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 
 		const row = await share(shareId);
 		expect(row.status).toBe('REVOKED');
@@ -324,7 +324,7 @@ describe('v3_2DB backfill gate (R2-A4 · AC-BIND-09/11)', () => {
 
 // R3-A2：无效行 UPDATE 只依据 account 事实，与「是否已有 Binding」解耦。
 // 旧 Worker 的晚写可能落在迁移的任意时点，合法行绝不能被误置终态 REVOKED。
-describe('v3_2DB interleaving with old-worker late writes (R3-A2 · AC-BIND-11)', () => {
+describe('shareBindingDB interleaving with old-worker late writes (R3-A2 · AC-BIND-11)', () => {
 	async function seedPair() {
 		const ownerId = nextId();
 		const liveAccountId = await insertAccount({ accountId: nextId(), userId: ownerId });
@@ -392,12 +392,12 @@ describe('v3_2DB interleaving with old-worker late writes (R3-A2 · AC-BIND-11)'
 	it('late write after a task restart: full v3_2DB rerun adopts it without revoking', async () => {
 		const { ownerId, liveAccountId, deadAccountId } = await seedPair();
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 
 		const legalShare = await insertLegacyShare({ userId: ownerId, accountId: liveAccountId, accessCount: 4 });
 		const dirtyShare = await insertLegacyShare({ userId: ownerId, accountId: deadAccountId });
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 
 		const legalRow = await share(legalShare);
 		expect(legalRow.status).toBe('ACTIVE');
@@ -413,13 +413,13 @@ describe('v3_2DB interleaving with old-worker late writes (R3-A2 · AC-BIND-11)'
 		const accountId = await insertAccount({ accountId: nextId(), userId: ownerId });
 		const shareId = await insertLegacyShare({ userId: ownerId, accountId });
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 		expect(await bindings(shareId)).toHaveLength(1);
 
 		await env.db.prepare('UPDATE account SET is_del = ? WHERE account_id = ?')
 			.bind(isDel.DELETE, accountId).run();
 
-		await dbInit.v3_2DB(c);
+		await dbInit.shareBindingDB(c);
 
 		expect((await share(shareId)).status).toBe('REVOKED');
 		expect((await share(shareId)).revoked_at).toBeTruthy();

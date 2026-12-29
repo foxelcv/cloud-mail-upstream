@@ -2,10 +2,9 @@ import { env, SELF } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
 
 describe('mail-worker entry', () => {
-	it('routes /api/* into Hono and rejects a wrong init secret', async () => {
-		const response = await SELF.fetch('http://example.com/api/init/not-the-secret');
-		expect(response.status).toBe(200);
-		expect(await response.text()).toBe('\u274c JWT secret mismatch');
+	it('routes /api/* into Hono and no longer exposes the init endpoint', async () => {
+		const response = await SELF.fetch(`http://example.com/api/init/${encodeURIComponent(env.jwt_secret)}`);
+		expect((await response.json()).code).toBe(401);
 	});
 
 	it('has isolated local D1 with email and account tables', async () => {

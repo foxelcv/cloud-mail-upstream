@@ -349,7 +349,7 @@ const aiService = {
 			return { code, link };
 		}
 
-		const model = c.env.ai_model || '@cf/meta/llama-3.1-8b-instruct';
+		const model = c.env.ai_model || '@cf/meta/llama-3.1-8b-instruct-fast';
 		const timeoutMs = options.aiTimeoutMs || AI_TIMEOUT_MS;
 		const corpus = body.slice(0, AI_INPUT_LIMIT);
 

@@ -2,6 +2,8 @@ import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { attConst, emailConst, isDel } from '../src/const/entity-const';
 import KvConst from '../src/const/kv-const';
+import constant from '../src/const/constant';
+import cache from '../src/infra/cache';
 import shareResult from '../src/model/share-result';
 import jwtUtils from '../src/utils/jwt-utils';
 import worker from '../src/index.js';
@@ -156,8 +158,8 @@ async function seedUser(email, roleId) {
 
 async function jwtFor(user) {
 	const token = crypto.randomUUID();
-	const jwt = await jwtUtils.generateToken({ env }, { userId: user.userId, token });
-	await env.kv.put(KvConst.AUTH_INFO + user.userId, JSON.stringify({
+	const jwt = await jwtUtils.generateToken({ env }, { userId: user.userId, token, gen: constant.AUTH_GEN });
+	await cache({ env }).put(KvConst.AUTH_INFO + user.userId, JSON.stringify({
 		tokens: [token],
 		user,
 		refreshTime: new Date().toISOString()

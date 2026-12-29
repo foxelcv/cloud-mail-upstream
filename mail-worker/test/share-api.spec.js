@@ -2,6 +2,8 @@ import { env, SELF } from 'cloudflare:test';
 import { afterEach, beforeAll, describe, expect, it } from 'vitest';
 import { attConst, emailConst, isDel } from '../src/const/entity-const';
 import KvConst from '../src/const/kv-const';
+import constant from '../src/const/constant';
+import cache from '../src/infra/cache';
 import shareResult from '../src/model/share-result';
 import jwtUtils from '../src/utils/jwt-utils';
 
@@ -71,8 +73,8 @@ async function seedUser(email, roleId) {
 
 async function jwtFor(user) {
 	const token = crypto.randomUUID();
-	const jwt = await jwtUtils.generateToken({ env }, { userId: user.userId, token });
-	await env.kv.put(KvConst.AUTH_INFO + user.userId, JSON.stringify({
+	const jwt = await jwtUtils.generateToken({ env }, { userId: user.userId, token, gen: constant.AUTH_GEN });
+	await cache({ env }).put(KvConst.AUTH_INFO + user.userId, JSON.stringify({
 		tokens: [token],
 		user,
 		refreshTime: new Date().toISOString()
@@ -86,17 +88,17 @@ let ownerUser;
 beforeAll(async () => {
 	await env.db.prepare(`
 		INSERT OR IGNORE INTO perm (perm_id, name, perm_key, pid, type, sort)
-		VALUES (37, 'share-manage', 'share:manage', 0, 2, 0)
+		VALUES (1000, 'share-manage', 'share:manage', 0, 2, 0)
 	`).run();
 	await env.db.prepare(`
 		INSERT OR IGNORE INTO role (role_id, name, send_type, is_default)
 		VALUES (98, 'share-only', 'count', 0)
 	`).run();
 	const bound = await env.db.prepare(
-		'SELECT id FROM role_perm WHERE role_id = 98 AND perm_id = 37'
+		'SELECT id FROM role_perm WHERE role_id = 98 AND perm_id = 1000'
 	).first();
 	if (!bound) {
-		await env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (98, 37)').run();
+		await env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (98, 1000)').run();
 	}
 	ownerUser = await seedUser(OWNER_EMAIL, ROLE_ID);
 	ownerJwt = await jwtFor(ownerUser);

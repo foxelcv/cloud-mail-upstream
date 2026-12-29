@@ -1,7 +1,6 @@
 import { env, SELF } from 'cloudflare:test';
 
-const secret = env.jwt_secret;
-if (!secret) {
+if (!env.jwt_secret) {
 	throw new Error('jwt_secret binding missing; check wrangler-vitest.toml');
 }
 
@@ -9,9 +8,10 @@ if (!env.db) {
 	throw new Error('D1 binding db missing; check wrangler-vitest.toml');
 }
 
-const response = await SELF.fetch(`http://example.com/api/init/${encodeURIComponent(secret)}`);
+// 上游 3.7 起没有 /api/init:首个 API 请求发现配置版本不符时自动建表。
+const response = await SELF.fetch('http://example.com/api/setting/websiteConfig');
 const body = await response.text();
-if (body !== 'success') {
+if (response.status !== 200 || JSON.parse(body).code !== 200) {
 	throw new Error(`test schema init failed: status=${response.status} body=${body}`);
 }
 

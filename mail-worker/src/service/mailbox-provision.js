@@ -29,6 +29,7 @@ export const PROVISION_DENIED = {
 	ACCOUNT_DELETED: 'ACCOUNT_DELETED',
 	ACCOUNT_TAKEN: 'ACCOUNT_TAKEN',
 	ACCOUNT_EXISTS: 'ACCOUNT_EXISTS',
+	PLUS_BASE_NOT_OWNED: 'PLUS_BASE_NOT_OWNED',
 	QUOTA_EXCEEDED: 'QUOTA_EXCEEDED',
 	DOMAIN_NOT_PERMITTED: 'DOMAIN_NOT_PERMITTED'
 };
@@ -134,6 +135,20 @@ export async function planMailboxProvision(c, { emails, userId, requireNew = fal
 			deny(PROVISION_DENIED.ACCOUNT_EXISTS, { email });
 		}
 		reused.push({ accountId: row.account_id, email });
+	}
+
+	// Plus Address(上游 v3.2):`name+tag@x` 的主地址必须是自己的账号,否则等于截走别人
+	// `name@x` 名下的 +tag 来信。与上游一致,只看归属、不看主地址是否已删。
+	const plusBases = missing.filter((email) => email.includes('+')).map((email) => emailUtils.getBaseEmail(email).toLowerCase());
+	if (plusBases.length) {
+		const owned = await c.env.db.prepare(`
+			SELECT lower(email) AS email FROM account
+			WHERE user_id = ? AND lower(email) IN (SELECT value FROM json_each(?))
+		`).bind(userId, JSON.stringify(plusBases)).all();
+		const ownedBases = new Set((owned.results || []).map((row) => row.email));
+		if (plusBases.some((base) => !ownedBases.has(base))) {
+			deny(PROVISION_DENIED.PLUS_BASE_NOT_OWNED);
+		}
 	}
 
 	if (missing.length) {

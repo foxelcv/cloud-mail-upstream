@@ -2,6 +2,8 @@ import { env, SELF } from 'cloudflare:test';
 import { beforeAll, describe, expect, it } from 'vitest';
 import jwtUtils from '../src/utils/jwt-utils';
 import KvConst from '../src/const/kv-const';
+import constant from '../src/const/constant';
+import cache from '../src/infra/cache';
 import mailShareApiSource from '../src/api/mail-share-api.js?raw';
 import shareApiSource from '../src/api/share-api.js?raw';
 
@@ -85,8 +87,8 @@ async function seedUser(email, roleId) {
 
 async function jwtFor(user) {
 	const token = crypto.randomUUID();
-	const jwt = await jwtUtils.generateToken({ env }, { userId: user.userId, token });
-	await env.kv.put(KvConst.AUTH_INFO + user.userId, JSON.stringify({
+	const jwt = await jwtUtils.generateToken({ env }, { userId: user.userId, token, gen: constant.AUTH_GEN });
+	await cache({ env }).put(KvConst.AUTH_INFO + user.userId, JSON.stringify({
 		tokens: [token],
 		user,
 		refreshTime: new Date().toISOString()
@@ -119,7 +121,7 @@ async function mintVisitorSessionToken(ownerUser, ownerJwt) {
 beforeAll(async () => {
 	await env.db.prepare(`
 		INSERT OR IGNORE INTO perm (perm_id, name, perm_key, pid, type, sort)
-		VALUES (37, 'share-manage', 'share:manage', 0, 2, 0)
+		VALUES (1000, 'share-manage', 'share:manage', 0, 2, 0)
 	`).run();
 	await env.db.prepare(`
 		INSERT OR IGNORE INTO role (role_id, name, send_type, is_default)
@@ -130,10 +132,10 @@ beforeAll(async () => {
 		VALUES (98, 'share-only', 'count', 0)
 	`).run();
 	const bound = await env.db.prepare(
-		'SELECT id FROM role_perm WHERE role_id = 98 AND perm_id = 37'
+		'SELECT id FROM role_perm WHERE role_id = 98 AND perm_id = 1000'
 	).first();
 	if (!bound) {
-		await env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (98, 37)').run();
+		await env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (98, 1000)').run();
 	}
 	const noShareUser = await seedUser('t05-noperm@example.com', 99);
 	const hasShareUser = await seedUser('t05-hasperm@example.com', 98);
@@ -346,20 +348,12 @@ describe('T-05 security share path auth', () => {
 			expect(body.text).toContain('Access denied');
 		});
 
-		it('GET /init/<secret> without JWT still checks the init secret', async () => {
-			const body = await readBody(await api('GET', '/init/not-the-secret'));
-			notRequireJwt(body);
-			expect(body.status).toBe(200);
-			expect(body.text).toBe('\u274c JWT secret mismatch');
-		});
-
-		it('POST /public/genToken without JWT is not JWT-gated', async () => {
-			const body = await readBody(await api('POST', '/public/genToken', {
-				headers: { 'content-type': 'application/json' },
-				body: '{}'
-			}));
-			notRequireJwt(body);
-			expect(body.json?.code).not.toBe(401);
+		// 上游 3.7 删掉了 /init 与 /public:两者不得再有免登录前缀。
+		it.each([
+			['GET', '/init/not-the-secret'],
+			['POST', '/public/genToken']
+		])('%s %s requires JWT', async (method, path) => {
+			requireJwt(await readBody(await api(method, path)));
 		});
 
 		it('GET /setting/websiteConfig without JWT is not JWT-gated', async () => {

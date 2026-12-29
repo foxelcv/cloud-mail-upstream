@@ -4,6 +4,7 @@ import { emailConst, isDel } from '../src/const/entity-const';
 import { t } from '../src/i18n/i18n';
 import shareResult from '../src/model/share-result';
 import accountService from '../src/service/account-service';
+import userService from '../src/service/user-service';
 import mailShareService from '../src/service/mail-share-service';
 import shareAuthService from '../src/service/share-auth-service';
 import shareMailService from '../src/service/share-mail-service';
@@ -298,7 +299,7 @@ describe('account delete revokes mailbox shares (AC-LIFE-09, AC-LIFE-12 delete p
 		const boxShare = await openShare(BOX_A, USER_A, 'box');
 		const other = await openShare(BOX_B, USER_B, 'keep');
 
-		await accountService.physicsDeleteByUserIds(primaryShare.c, [USER_A]);
+		await userService.physicsDelete(primaryShare.c, { userIds: String(USER_A) });
 
 		expect(await catchFail(shareAuthService.resolveSession(primaryShare.c, primaryShare.session.sessionToken))).toBe(DESTROYED);
 		expect(await catchFail(shareAuthService.resolveSession(boxShare.c, boxShare.session.sessionToken))).toBe(DESTROYED);
@@ -421,7 +422,7 @@ describe('T-18 cascade revoke goes through mail_share_binding (AC-BIND-05/06/10,
 		const multi = await openMultiShare([BOX_A, BOX_C], USER_A, 'a5-multi');
 		const other = await openShare(BOX_B, USER_B, 'a5-keep');
 
-		await accountService.physicsDeleteByUserIds(ctx(), [USER_A]);
+		await userService.physicsDelete(ctx(), { userIds: String(USER_A) });
 
 		expect((await readShareRow(single.created.shareId)).status).toBe('REVOKED');
 		expect((await readShareRow(multi.created.shareId)).status).toBe('REVOKED');

@@ -1,6 +1,8 @@
 import worker from '../../../mail-worker/src/index.js'
 import { email } from '../../../mail-worker/src/email/email.js'
 import KvConst from '../../../mail-worker/src/const/kv-const.js'
+import constant from '../../../mail-worker/src/const/constant.js'
+import cache from '../../../mail-worker/src/infra/cache.js'
 import settingService from '../../../mail-worker/src/service/setting-service.js'
 import jwtUtils from '../../../mail-worker/src/utils/jwt-utils.js'
 import { buildInboundMime } from './mime.js'
@@ -114,9 +116,10 @@ async function ensureSchema(env, ctx) {
 	if (schemaReady) {
 		return
 	}
-	const init = await worker.fetch(new Request(`http://e2e.local/api/init/${encodeURIComponent(env.jwt_secret)}`), env, ctx)
+	// 上游 3.7 起没有 /api/init:首个 API 请求发现配置版本不符时自动建表。
+	const init = await worker.fetch(new Request('http://e2e.local/api/setting/websiteConfig'), env, ctx)
 	const body = await init.text()
-	if (body !== 'success') {
+	if (init.status !== 200 || JSON.parse(body).code !== 200) {
 		throw new Error(`schema init failed: status=${init.status} body=${body}`)
 	}
 	schemaReady = true
@@ -165,8 +168,8 @@ async function seedOwner(env) {
 	}
 
 	const sessionToken = crypto.randomUUID()
-	const jwt = await jwtUtils.generateToken({ env }, { userId, token: sessionToken })
-	await env.kv.put(KvConst.AUTH_INFO + userId, JSON.stringify({
+	const jwt = await jwtUtils.generateToken({ env }, { userId, token: sessionToken, gen: constant.AUTH_GEN })
+	await cache({ env }).put(KvConst.AUTH_INFO + userId, JSON.stringify({
 		tokens: [sessionToken],
 		user: { userId, email: OWNER_EMAIL, type: 1 },
 		refreshTime: new Date().toISOString()

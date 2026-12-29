@@ -24,6 +24,7 @@ const PROVISION_TO_ADD_ERROR = {
 	[PROVISION_DENIED.ACCOUNT_DELETED]: () => new BizError(t('isDelAccount')),
 	[PROVISION_DENIED.ACCOUNT_TAKEN]: () => new BizError(t('isRegAccount')),
 	[PROVISION_DENIED.ACCOUNT_EXISTS]: () => new BizError(t('isRegAccount')),
+	[PROVISION_DENIED.PLUS_BASE_NOT_OWNED]: () => new BizError(t('notOwner')),
 	[PROVISION_DENIED.QUOTA_EXCEEDED]: () => new BizError(t('accountLimit'), 403),
 	[PROVISION_DENIED.DOMAIN_NOT_PERMITTED]: () => new BizError(t('noDomainPermAdd'), 403)
 };
@@ -151,7 +152,14 @@ const accountService = {
 			throw new BizError(t('noUserAccount'));
 		}
 
+		// 先撤销绑定的分享,再走同步删除或逻辑删除(physicsDelete 内部会再幂等撤销一次)。
 		await mailShareService.revokeByAccountId(c, accountId);
+
+		const { syncDelete } = await settingService.query(c);
+		if (syncDelete === settingConst.syncDelete.OPEN) {
+			await this.physicsDelete(c, { accountId });
+			return;
+		}
 
 		await orm(c).update(account).set({ isDel: isDel.DELETE }).where(
 			and(eq(account.userId, userId),
@@ -174,15 +182,14 @@ const accountService = {
 		await orm(c).insert(account).values(list).run();
 	},
 
-	async physicsDeleteByUserIds(c, userIds) {
+	// 上游 3.7 起由 userService.physicsDelete 统一删除账号行;这里只负责撤销名下账号的分享。
+	async revokeSharesByUserIds(c, userIds) {
 		const rows = await orm(c).select({ accountId: account.accountId }).from(account).where(inArray(account.userId, userIds)).all();
 		await mailShareService.revokeByAccountIds(c, rows.map((row) => row.accountId));
-		await emailService.physicsDeleteUserIds(c, userIds);
-		await orm(c).delete(account).where(inArray(account.userId,userIds)).run();
 	},
 
-	async selectUserAccountCountList(c, userIds, del = isDel.NORMAL) {
-		const result = await orm(c)
+	userAccountCountQuery(db, userIds, del = isDel.NORMAL) {
+		return db
 			.select({
 				userId: account.userId,
 				count: count(account.accountId)
@@ -192,8 +199,7 @@ const accountService = {
 				inArray(account.userId, userIds),
 				eq(account.isDel, del)
 			))
-			.groupBy(account.userId)
-		return result;
+			.groupBy(account.userId);
 	},
 
 	async countUserAccount(c, userId) {
@@ -202,7 +208,7 @@ const accountService = {
 	},
 
 	async restoreByEmail(c, email) {
-		await orm(c).update(account).set({isDel: isDel.NORMAL}).where(eq(account.email, email)).run();
+		await orm(c).update(account).set({isDel: isDel.NORMAL}).where(sql`${account.email} COLLATE NOCASE = ${email}`).run();
 	},
 
 	async restoreByUserId(c, userId) {
@@ -263,7 +269,7 @@ const accountService = {
 		const userRow = await userService.selectById(c, userId);
 		const mainAccountRow = await accountService.selectByEmailIncludeDel(c, userRow.email);
 		let mainSort = mainAccountRow.sort === 0 ? 2 : mainAccountRow.sort + 1;
-		await orm(c).update(account).set({ sort: mainSort }).where(eq(account.email, userRow.email )).run();
+		await orm(c).update(account).set({ sort: mainSort }).where(eq(account.accountId, mainAccountRow.accountId)).run();
 		await orm(c).update(account).set({ sort: mainSort - 1 }).where(and(eq(account.accountId, accountId),eq(account.userId,userId))).run();
 	}
 };

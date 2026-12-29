@@ -1,6 +1,6 @@
 name = "cloud-mail"
 main = "src/index.js"
-compatibility_date = "2025-06-04"
+compatibility_date = "2026-12-07"
 keep_vars = true
 
 [observability]
@@ -29,46 +29,58 @@ namespace_id = "92603"
 simple = { limit = 20, period = 60 }
 
 #[[d1_databases]]
-#binding = "db"			#d1数据库绑定名默认不可修改
-#database_name = ""		#d1数据库名字
-#database_id = ""		#d1数据库id
+#binding = "db"			# D1 binding name; do not change
+#database_name = ""		# D1 database name
+#database_id = ""		# D1 database id
 
 #[[kv_namespaces]]
-#binding = "kv"			#kv绑定名默认不可修改
-#id = ""					#kv数据库id
+#binding = "kv"			# KV binding name; do not change
+#id = ""					# KV namespace id
 
 #[[r2_buckets]]
-#binding = "r2"			#r2对象存储绑定名默认不可修改
-#bucket_name = ""		#r2对象存储桶的名字
+#binding = "r2"			# R2 binding name; do not change
+#bucket_name = ""		# R2 bucket name
 
 #[[send_email]]
-#name = "email"			#CF发件, 配置后优先使用
+#name = "email"			# Cloudflare Email Sending; used first if configured
+
+[[send_email]]
+name = "forward"		# Forward in-app mail to other verified addresses; not limited to one address
 
 [ai]
 binding = "ai"
 
 [assets]
-binding = "assets"		#静态资源绑定名默认不可修改
-directory = "./dist"	#前端vue项目打包的静态资源存放位置,默认dist
+binding = "assets"		# Assets binding name; do not change
+directory = "./dist"	# Built Vue assets directory, default dist
 not_found_handling = "single-page-application"
-run_worker_first = true
+run_worker_first = [ "/api/*", "/oss/*", "/static/*", "/attachments/*", "/proxy", "/realtime", "/s/*" ]
 
 [triggers]
-crons = ["0 16 * * *"]	#每天晚上12点执行每日任务,刷新分析缓存
+crons = ["0 * * * *"]	# Hourly cron; resetDaySendCount only runs at UTC 0
+
+[[durable_objects.bindings]]
+name = "ws"
+class_name = "MailHub"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["MailHub"]
 
 
 [vars]
-#ai_model = ""			#ai模型,不填默认使用@cf/meta/llama-3.1-8b-instruct
+#ai_model = ""			# AI model; defaults to @cf/meta/llama-3.1-8b-instruct-fast
 						#收信时用它从邮件里提取验证码与验证链接。识别方式在【管理台 → 系统设置 → Workers AI】选,
 						#不在这里配:关闭 / 仅规则识别 / 规则识别 + AI 补位。默认【关闭】
 						#「仅规则」不调 AI、不吃额度;「AI 补位」只在规则没把握时才调一次
 						#Workers AI 免费额度 10000 neurons/天且是【整个账户】共享,超出后免费档直接 429
 						#删掉上面的 [ai] 段(或 fork 后没配)不会报错,提取会自动退回纯规则
-#analysis_cache = false			#是否开启分析数据缓存
-#orm_log = false			#是否sql日志
-#domain = []				#邮件域名可可配置多个 示例: ["example1.com","example2.com"]
-#admin = ""				#管理员的邮箱	示例: admin@example.com
-#jwt_secret = ""			#jwt令牌的密钥,随便填一串字符串
+#analysis_cache = false			# Enable analytics cache
+#orm_log = false			# SQL logging
+#domain = []				# Mail domains; multiple allowed, e.g. ["example1.com","example2.com"]
+#admin = ""					# Admin email, e.g. admin@example.com
+#password = ""				# Admin password; used on init if the admin user does not exist
+#jwt_secret = ""			# JWT secret; any random string
 
 #---- 分享功能配置(完整部署步骤见 README「分享功能部署配置」)----
 #下面两把是必需密钥,只能用 `wrangler secret put <名字>` 配,不要写进本段 [vars](明文且随代码入库)

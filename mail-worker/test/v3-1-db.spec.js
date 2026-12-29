@@ -1,6 +1,6 @@
 import { env } from 'cloudflare:test';
 import { describe, it, expect } from 'vitest';
-import { dbInit } from '../src/init/init.js';
+import { dbInit, SHARE_PERM_ID } from '../src/init/init.js';
 
 async function tableNames(names) {
 	const list = names.map((n) => `'${n}'`).join(', ');
@@ -17,7 +17,7 @@ async function indexExists(name) {
 	return Boolean(row);
 }
 
-describe('v3_1DB mail share migration', () => {
+describe('shareBaseDB mail share migration', () => {
 	it('creates mail_share, share_idempotency, and the email polling index', async () => {
 		expect(await tableNames(['mail_share', 'share_idempotency'])).toEqual([
 			'mail_share',
@@ -50,58 +50,58 @@ describe('v3_1DB mail share migration', () => {
 		expect(permTotal).toBeGreaterThan(0);
 		expect(rolePermCount).toBeGreaterThan(0);
 
-		await env.db.prepare("DELETE FROM role_perm WHERE perm_id = 37 OR perm_id IN (SELECT perm_id FROM perm WHERE perm_key = 'share:manage')").run();
-		await env.db.prepare("DELETE FROM perm WHERE perm_id = 37 OR perm_key = 'share:manage'").run();
+		await env.db.prepare(`DELETE FROM role_perm WHERE perm_id = ${SHARE_PERM_ID} OR perm_id IN (SELECT perm_id FROM perm WHERE perm_key = 'share:manage')`).run();
+		await env.db.prepare(`DELETE FROM perm WHERE perm_id = ${SHARE_PERM_ID} OR perm_key = 'share:manage'`).run();
 
 		const gone = await env.db.prepare("SELECT perm_id FROM perm WHERE perm_key = 'share:manage'").first();
 		expect(gone).toBeFalsy();
-		await dbInit.v3_1DB({ env });
+		await dbInit.shareBaseDB({ env });
 
 		const perm = await env.db.prepare(
 			"SELECT perm_id, perm_key, type FROM perm WHERE perm_key = 'share:manage'"
 		).first();
 		expect(perm).toBeTruthy();
-		expect(perm.perm_id).toBe(37);
+		expect(perm.perm_id).toBe(SHARE_PERM_ID);
 		expect(perm.type).toBe(2);
 
 		const bind = await env.db.prepare(
-			'SELECT role_id, perm_id FROM role_perm WHERE role_id = 1 AND perm_id = 37'
+			`SELECT role_id, perm_id FROM role_perm WHERE role_id = 1 AND perm_id = ${SHARE_PERM_ID}`
 		).first();
 		expect(bind).toBeTruthy();
 
-		await dbInit.v3_1DB({ env });
+		await dbInit.shareBaseDB({ env });
 		const { permCount } = await env.db.prepare(
 			"SELECT COUNT(*) as permCount FROM perm WHERE perm_key = 'share:manage'"
 		).first();
 		const { bindCount } = await env.db.prepare(
-			'SELECT COUNT(*) as bindCount FROM role_perm WHERE role_id = 1 AND perm_id = 37'
+			`SELECT COUNT(*) as bindCount FROM role_perm WHERE role_id = 1 AND perm_id = ${SHARE_PERM_ID}`
 		).first();
 		expect(permCount).toBe(1);
 		expect(bindCount).toBe(1);
 	});
 
-	it('binds role 1 to share:manage by key when catalog id 37 is already taken', async () => {
-		await env.db.prepare("DELETE FROM role_perm WHERE perm_id = 37 OR perm_id IN (SELECT perm_id FROM perm WHERE perm_key = 'share:manage')").run();
-		await env.db.prepare("DELETE FROM perm WHERE perm_id = 37 OR perm_key = 'share:manage'").run();
+	it('binds role 1 to share:manage by key when SHARE_PERM_ID is already taken', async () => {
+		await env.db.prepare(`DELETE FROM role_perm WHERE perm_id = ${SHARE_PERM_ID} OR perm_id IN (SELECT perm_id FROM perm WHERE perm_key = 'share:manage')`).run();
+		await env.db.prepare(`DELETE FROM perm WHERE perm_id = ${SHARE_PERM_ID} OR perm_key = 'share:manage'`).run();
 		await env.db.prepare(`
 			INSERT INTO perm (perm_id, name, perm_key, pid, type, sort)
-			VALUES (37, 'custom-manage', 'custom:manage', 0, 2, 0)
+			VALUES (${SHARE_PERM_ID}, 'custom-manage', 'custom:manage', 0, 2, 0)
 		`).run();
 
 		const gone = await env.db.prepare("SELECT perm_id FROM perm WHERE perm_key = 'share:manage'").first();
 		expect(gone).toBeFalsy();
 
-		await dbInit.v3_1DB({ env });
+		await dbInit.shareBaseDB({ env });
 
 		const share = await env.db.prepare(
 			"SELECT perm_id, perm_key, type FROM perm WHERE perm_key = 'share:manage'"
 		).first();
 		expect(share).toBeTruthy();
 		expect(share.type).toBe(2);
-		expect(share.perm_id).not.toBe(37);
+		expect(share.perm_id).not.toBe(SHARE_PERM_ID);
 
 		const occupant = await env.db.prepare(
-			'SELECT perm_id, perm_key FROM perm WHERE perm_id = 37'
+			`SELECT perm_id, perm_key FROM perm WHERE perm_id = ${SHARE_PERM_ID}`
 		).first();
 		expect(occupant.perm_key).toBe('custom:manage');
 
@@ -111,8 +111,33 @@ describe('v3_1DB mail share migration', () => {
 		expect(shareBind).toBeTruthy();
 
 		const leaked = await env.db.prepare(
-			'SELECT role_id, perm_id FROM role_perm WHERE role_id = 1 AND perm_id = 37'
+			`SELECT role_id, perm_id FROM role_perm WHERE role_id = 1 AND perm_id = ${SHARE_PERM_ID}`
 		).first();
 		expect(leaked).toBeFalsy();
+	});
+
+	it('moves share:manage out of upstream ids 37/38 and keeps every role grant', async () => {
+		// 升级前生产库的形状:share:manage 占着 37,还没有文件夹权限。
+		await env.db.batch([
+			env.db.prepare("DELETE FROM role_perm WHERE perm_id IN (37, 38) OR perm_id IN (SELECT perm_id FROM perm WHERE perm_key = 'share:manage')"),
+			env.db.prepare("DELETE FROM perm WHERE perm_id IN (37, 38) OR perm_key = 'share:manage'"),
+			env.db.prepare("INSERT INTO perm (perm_id, name, perm_key, pid, type, sort) VALUES (37, '分享管理', 'share:manage', 0, 2, 7)"),
+			env.db.prepare('INSERT INTO role_perm (role_id, perm_id) VALUES (1, 37), (77, 37)')
+		]);
+
+		await dbInit.init({ env });
+
+		const { results } = await env.db.prepare(
+			"SELECT perm_id, perm_key, pid FROM perm WHERE perm_id IN (37, 38) OR perm_key = 'share:manage' ORDER BY perm_id"
+		).all();
+		expect(results).toEqual([
+			{ perm_id: 37, perm_key: null, pid: 0 },
+			{ perm_id: 38, perm_key: 'folder:add', pid: 37 },
+			{ perm_id: SHARE_PERM_ID, perm_key: 'share:manage', pid: 0 }
+		]);
+		const grants = await env.db.prepare(
+			'SELECT role_id FROM role_perm WHERE perm_id = ? ORDER BY role_id'
+		).bind(SHARE_PERM_ID).all();
+		expect(grants.results.map((row) => row.role_id)).toEqual([1, 77]);
 	});
 });
