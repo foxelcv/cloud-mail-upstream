@@ -186,17 +186,21 @@ function nearest(found, start, end) {
 
 // 候选三种形态,按顺序尝试:
 //   逐字拆开(`<td>` 一行一位 / `<span>` 空格隔开) · 分组(`482 913` / `4829 1357`) · 连续串(最多一个连字符)。
-// 逐格:每格一个字符(大小写都收,区分大小写的码原样保留),格间是空格或换行,可混排。
-// 换行后的单字符只有后面紧跟换行 / 结尾 / 标点 / 下一格时才算格 —— 否则它是下一段
-// 「5 minutes left」的开头;末格后的句号不能让最后一格掉队(否则会存下截短的残码)。
+// 逐格:每格一个大写字母或数字,格间是空格或换行,可混排。小写不收 —— 普通英文里的
+// `it’s` / `a 3 x 4 keypad` 会被拼成码;挨着小写格的逐格串由 partOfLongerRun 整串放弃。
+// 换行后的单字符只有后面是行尾(可带句末标点)或下一格时才算格 —— 否则它是下一段
+// 「5 minutes left」「5分钟内有效」「1. Do not share」的开头;末格后的句号不能让最后一格掉队。
 // 三组以上的长编号整串吃下,由长度上限淘汰,免得剩下的一组单独冒充验证码。
 // `2026-08-25` / `555-987-6543` 这类结构整体匹配不上,不需要额外的日期/电话正则。
-const SPLIT_CELL = String.raw`[A-Za-z0-9](?![A-Za-z0-9-])`;
-const AFTER_LINE_CELL = String.raw`(?=[ \t]*(?:\n|$|[^\sA-Za-z0-9]|[A-Za-z0-9](?![A-Za-z0-9])))`;
-const NEXT_CELL = String.raw`(?: {1,3}${SPLIT_CELL}|[ \t]*\n{1,2}[ \t]*${SPLIT_CELL}${AFTER_LINE_CELL})`;
-const CODE_CANDIDATE = new RegExp(String.raw`(?<![A-Za-z0-9-])(?:([A-Za-z0-9]${NEXT_CELL}{3,7})|(\d{3,4}(?: \d{3,4}){2,}|\d{3} \d{3}|\d{4} \d{4})|([A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?))(?![A-Za-z0-9-])`, 'g');
+const lineCellEnd = (cell) => String.raw`(?=[ \t]*(?:[.,;:!?。，；：！？)]+[ \t]*)?(?:\n|$)|[ \t]{1,3}${cell}(?:[ \t\n]|$))`;
+const SPLIT_CELL = String.raw`[A-Z0-9](?![A-Za-z0-9-])`;
+const NEXT_CELL = String.raw`(?: {1,3}${SPLIT_CELL}|[ \t]*\n{1,2}[ \t]*${SPLIT_CELL}${lineCellEnd('[A-Z0-9]')})`;
+const CODE_CANDIDATE = new RegExp(String.raw`(?<![A-Za-z0-9-])(?:([A-Z0-9]${NEXT_CELL}{3,7})|(\d{3,4}(?: \d{3,4}){2,}|\d{3} \d{3}|\d{4} \d{4})|([A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?))(?![A-Za-z0-9-])`, 'g');
 // 分组 / 逐格之后还能接上一格,说明只截到了更长一串的一段。
-const TRAILING_CELL = new RegExp(String.raw`^(?: {1,3}\d|[ \t]*\n{1,2}[ \t]*${SPLIT_CELL}${AFTER_LINE_CELL})`);
+const TRAILING_CELL = new RegExp(String.raw`^(?: {1,3}\d|[ \t]*\n{1,2}[ \t]*${SPLIT_CELL}${lineCellEnd('[A-Z0-9]')})`);
+// 逐格串之后还有任意大小写的单格(第九格、小写格):匹配只取到了前缀,整串放弃。
+const ANY_CELL = String.raw`[A-Za-z0-9](?![A-Za-z0-9'’-])`;
+const SPLIT_TAIL = new RegExp(String.raw`^(?: {1,3}${ANY_CELL}|[ \t]*\n{1,2}[ \t]*${ANY_CELL}${lineCellEnd('[A-Za-z0-9]')})`);
 
 // Google 的 `G-482913`:前缀不属于要粘贴的内容。换成等长空格,偏移不变。
 const GOOGLE_PREFIX = /(?<![A-Za-z0-9-])G-(?=\d{4,8}(?![A-Za-z0-9-]))/g;
@@ -223,10 +227,13 @@ function isAmount(text, start, end) {
 		|| /^\s*(?:[€₽₩元円원]|(?:usd|eur|gbp|cny|rmb|jpy)\b)/i.test(after);
 }
 
-// 分组/拆字形态的两侧还挨着数字,说明只截到了更长一串(电话、卡号)的一段。
-function partOfLongerRun(text, start, end) {
-	return /\d {1,3}$|(?:^|\n)[A-Za-z0-9]\n{1,2}$/.test(text.slice(Math.max(0, start - 5), start))
-		|| TRAILING_CELL.test(text.slice(end, end + 8));
+// 分组/拆字形态的两侧还挨着格,说明只截到了更长一串(电话、卡号、逐格长串)的一段。
+// 行首的小写单格(`a 7 K 9 Q 2` / td 一行一个 `a`)也算:正则不收小写,起点会落在它后面。
+function partOfLongerRun(text, start, end, split) {
+	const tail = text.slice(end, end + 8);
+	return /\d {1,3}$|(?:^|\n)[A-Za-z0-9]\n{1,2}$|(?:^|\n)[a-z] {1,3}$/.test(text.slice(Math.max(0, start - 5), start))
+		|| TRAILING_CELL.test(tail)
+		|| (split && SPLIT_TAIL.test(tail));
 }
 
 // 正文经 formatText 后每行已去掉首尾空白,只看紧邻的两个字符即可 —— 整行回扫在超长单行上是二次耗时。
@@ -303,7 +310,7 @@ function scanForCode({ text, folded, strongHits, weakHits, nounHits, negativeHit
 		if (letters && !(/^[A-Z]{6,8}$/.test(value) && aloneOnLine(text, start, end))) continue;
 		if (isYear(chars)) continue;
 		if (insideUrl(text, start, end) || isAmount(text, start, end)) continue;
-		if (!plain && partOfLongerRun(text, start, end)) continue;
+		if (!plain && partOfLongerRun(text, start, end, split !== undefined)) continue;
 
 		const strong = nearest(strongHits, start, end);
 		const weak = nearest(weakHits, start, end);

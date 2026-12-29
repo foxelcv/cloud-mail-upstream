@@ -166,9 +166,30 @@ describe('候选边界:逐格与分组', () => {
 		expect(await htmlCode(cells('A7K9Q2', tag))).toBe('A7K9Q2');
 	});
 
-	it.each(['td', 'span'])('%s 逐格混合码保留大小写,不截成残码', async (tag) => {
-		expect(await htmlCode(cells('A7K9q2', tag))).toBe('A7K9q2');
-		expect(await htmlCode(cells('a7K9Q2', tag))).toBe('a7K9Q2');
+	// 小写格不收(普通英文里的 `it’s` / `a 3 x 4` 会被当成格),但相邻有小写格时整串放弃,
+	// 宁可为空也不存一个截短的残码。
+	it.each(['td', 'span'])('%s 逐格码挨着小写格时不截成残码', async (tag) => {
+		expect(await htmlCode(cells('A7K9q2', tag))).toBe('');
+		expect(await htmlCode(cells('a7K9Q2', tag))).toBe('');
+	});
+
+	it.each(['td', 'span'])('%s 逐格码下一段是中文有效期或编号说明', async (tag) => {
+		expect(await htmlCode(`${cells('482913', tag)}<p>5分钟内有效</p>`)).toBe('482913');
+		expect(await htmlCode(`${cells('482913', tag)}<p>1. Do not share this code.</p>`)).toBe('482913');
+		expect(await htmlCode(`${cells('482913', tag)}<p>I'm having trouble signing in</p>`)).toBe('482913');
+	});
+
+	it.each(['td', 'span'])('%s 超过八格的长串不截出前八位', async (tag) => {
+		expect(await htmlCode(cells('A7Q2B9C4D6', tag))).toBe('');
+		expect(await htmlCode(cells('a7q2b9c4d6', tag))).toBe('');
+	});
+
+	it.each([
+		['分组码后接中文有效期', 'Your verification code\n\n482 913\n\n5分钟内有效', '482913'],
+		['缩写里的字母不当首格', 'Your verification code: it’s 4 8 2 9 1 3 .', '482913'],
+		['说明文字里的单字母', 'Enter your verification code using a 3 x 4 keypad.\n\n482913', '482913']
+	])('普通正文不被拼进逐格码:%s', async (_name, text, expected) => {
+		expect(await codeOf(text)).toBe(expected);
 	});
 
 	it.each([
