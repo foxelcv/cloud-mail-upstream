@@ -1869,3 +1869,140 @@ describe('share view gone link recovery (P4)', () => {
         }
     })
 })
+
+
+describe('share view link confirmation and copying', () => {
+    let writeText
+
+    const linkMail = () => mail({ mailId: 2, text: '', content: '<a href="https://ex.test/go">go</a>', code: '' })
+    const codeMail = () => mail({ mailId: 1, subject: 'Code mail', code: '482917' })
+
+    beforeEach(() => {
+        setActivePinia(createPinia())
+        sessionStorage.clear()
+        createShareSession.mockReset()
+        listShareMails.mockReset()
+        getShareMailboxesStatus.mockReset()
+        getShareMailboxesStatus.mockResolvedValue({ mailboxes: [{ bindingId: 0, latestEmailId: null }] })
+        createShareSession.mockResolvedValue({ sessionToken: 'sess-a', mailbox: 'a@example.com' })
+        writeText = vi.fn().mockResolvedValue(undefined)
+        vi.stubGlobal('navigator', { language: 'en-US', clipboard: { writeText } })
+    })
+
+    afterEach(() => {
+        while (wrappers.length) {
+            wrappers.pop().unmount()
+        }
+        sessionStorage.clear()
+        vi.clearAllMocks()
+        vi.unstubAllGlobals()
+        vi.useRealTimers()
+        document.body.innerHTML = ''
+    })
+
+    const srcdoc = (wrapper) => wrapper.get('iframe').attributes('srcdoc')
+    const renderer = (wrapper) => wrapper.findComponent({ name: 'SafeMailRenderer' })
+
+    it('requires confirmation when the list response has no linkConfirm field', async () => {
+        listShareMails.mockResolvedValue({ list: [linkMail()], nextCursor: null })
+        const wrapper = await mountShare('lid-a', 'sec-a')
+
+        expect(renderer(wrapper).props('linkConfirm')).toBe(true)
+        expect(srcdoc(wrapper)).toContain('/link#')
+    })
+
+    it('still requires confirmation after a refresh that restores only the local session', async () => {
+        writeShareSession('lid-a', 'sess-refresh')
+        listShareMails.mockResolvedValue({ list: [linkMail()], nextCursor: null, linkConfirm: true })
+        const wrapper = await mountShare('lid-a')
+
+        expect(createShareSession).not.toHaveBeenCalled()
+        expect(srcdoc(wrapper)).toContain('/link#')
+    })
+
+    it('follows linkConfirm from every mail list response', async () => {
+        listShareMails.mockResolvedValue({ list: [linkMail()], nextCursor: null, linkConfirm: false })
+        const wrapper = await mountShare('lid-a', 'sec-a')
+        expect(srcdoc(wrapper)).not.toContain('/link#')
+
+        listShareMails.mockResolvedValue({ list: [linkMail()], nextCursor: null, linkConfirm: true })
+        await wrapper.get('[data-share-refresh]').trigger('click')
+        await flushPromises()
+        expect(srcdoc(wrapper)).toContain('/link#')
+    })
+
+    it('hands the code to the renderer only while extraction is enabled', async () => {
+        listShareMails.mockResolvedValue({ list: [codeMail()], nextCursor: null })
+        const on = await mountShare('lid-a', 'sec-a')
+        expect(renderer(on).props('code')).toBe('482917')
+
+        createShareSession.mockResolvedValue({ sessionToken: 'sess-b', config: { otpExtractionEnabled: false } })
+        const off = await mountShare('lid-b', 'sec-b')
+        expect(renderer(off).props('code')).toBe('')
+        expect(off.find('[data-share-copy-code]').exists()).toBe(false)
+    })
+
+    it('copies a code from the list without changing the selected mail', async () => {
+        listShareMails.mockResolvedValue({ list: [codeMail(), linkMail()], nextCursor: null })
+        const wrapper = await mountShare('lid-a', 'sec-a')
+        const current = () => wrapper.get('[data-share-mail][aria-current="true"]').attributes('data-share-mail')
+        expect(current()).toBe('2')
+
+        const rows = wrapper.findAll('[data-share-mail-list] li')
+        expect(rows).toHaveLength(2)
+        expect(rows[0].find('[data-share-copy-code]').exists()).toBe(false)
+        const copy = rows[1].get('[data-share-copy-code]')
+        expect(copy.element.parentElement).toBe(rows[1].element)
+        expect(rows[1].get('[data-share-mail]').element.contains(copy.element)).toBe(false)
+
+        await copy.trigger('click')
+        await flushPromises()
+        expect(writeText).toHaveBeenCalledWith('482917')
+        expect(current()).toBe('2')
+        const toast = wrapper.get('[data-share-toast]')
+        expect(toast.attributes('role')).toBe('status')
+        expect(toast.text()).toBe(en.codeCopied)
+        expect(elMessage).not.toHaveBeenCalled()
+    })
+
+    it('announces a repeated copy again and hides the toast by itself', async () => {
+        listShareMails.mockResolvedValue({ list: [codeMail()], nextCursor: null })
+        const wrapper = await mountShare('lid-a', 'sec-a')
+        vi.useFakeTimers()
+
+        await wrapper.get('[data-share-copy-code]').trigger('click')
+        await vi.advanceTimersByTimeAsync(0)
+        const first = wrapper.get('[data-share-toast]').element
+        await wrapper.get('[data-share-copy-code]').trigger('click')
+        await vi.advanceTimersByTimeAsync(0)
+        expect(wrapper.get('[data-share-toast]').element).not.toBe(first)
+
+        await vi.advanceTimersByTimeAsync(3000)
+        expect(wrapper.find('[data-share-toast]').exists()).toBe(false)
+    })
+
+    it('reports values copied from the mail body', async () => {
+        listShareMails.mockResolvedValue({ list: [codeMail()], nextCursor: null })
+        const wrapper = await mountShare('lid-a', 'sec-a')
+
+        renderer(wrapper).vm.$emit('copy-value', { kind: 'address', value: 'help@ex.test' })
+        await flushPromises()
+        expect(writeText).toHaveBeenCalledWith('help@ex.test')
+        expect(wrapper.get('[data-share-toast]').text()).toBe(en.addressCopied)
+    })
+
+    it('keeps a selectable field on screen when the clipboard is unusable', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => {})
+        writeText.mockRejectedValue(new Error('denied'))
+        listShareMails.mockResolvedValue({ list: [codeMail()], nextCursor: null })
+        const wrapper = await mountShare('lid-a', 'sec-a')
+
+        await wrapper.get('[data-share-copy-code]').trigger('click')
+        await flushPromises()
+        expect(document.querySelector('[data-copy-fallback]').value).toBe('482917')
+        expect(wrapper.get('[data-share-toast]').text()).toBe(en.shareVisitCopyManual)
+
+        await wrapper.get('[data-share-exit]').trigger('click')
+        expect(document.querySelector('[data-copy-fallback]')).toBeNull()
+    })
+})

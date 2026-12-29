@@ -53,12 +53,20 @@
         <a
           class="share-otp-url"
           data-share-link-url
-          :href="linkHref"
+          :href="anchorHref"
           target="_blank"
           rel="noopener noreferrer"
           :aria-label="`${tx('shareVisitLinkOpen', 'Open')} ${linkHref}`"
+          @click="onLink"
+          @auxclick="onLink"
         >{{ linkHref }}</a>
       </div>
+
+      <LinkConfirmDialog
+        v-if="pendingUrl"
+        :url="pendingUrl"
+        @close="pendingUrl = ''"
+      />
 
       <p data-share-code-from>{{ tx('shareVisitFrom', 'From') }} {{ senderLine(selected) }}</p>
     </template>
@@ -76,6 +84,8 @@ import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useCopyWithFallback } from '@/composables/useCopyWithFallback.js'
 import { senderLine } from './mail-fields.js'
+import LinkConfirmDialog from '@/components/link-confirm/LinkConfirmDialog.vue'
+import { confirmUrl } from '@/components/safe-mail/srcdoc.js'
 
 defineOptions({
     name: 'ShareOtpCard'
@@ -87,6 +97,10 @@ const props = defineProps({
         default: null
     },
     enabled: {
+        type: Boolean,
+        default: true
+    },
+    linkConfirm: {
         type: Boolean,
         default: true
     }
@@ -127,8 +141,26 @@ const linkHref = computed(() => {
     return parsed.protocol === 'http:' || parsed.protocol === 'https:' ? value : ''
 })
 
+const anchorHref = computed(() => (
+    props.linkConfirm && linkHref.value ? confirmUrl(linkHref.value) : linkHref.value
+))
+const pendingUrl = ref('')
+
+function onLink(event) {
+    if (!props.linkConfirm || (event.type === 'auxclick' && event.button !== 1)) {
+        return
+    }
+    event.preventDefault()
+    pendingUrl.value = linkHref.value
+}
+
 watch(() => props.selected, () => {
     copyResult.value = ''
+})
+
+// A popup must not outlive the link it was opened for.
+watch(linkHref, () => {
+    pendingUrl.value = ''
 })
 
 function bindSelectable(el) {

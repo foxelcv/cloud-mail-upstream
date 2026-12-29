@@ -146,6 +146,7 @@
           :key="activeBinding"
           :selected="selectedMail"
           :enabled="otpEnabled"
+          :link-confirm="linkConfirm"
         />
 
         <p
@@ -165,12 +166,27 @@
           >
             <button
               type="button"
+              class="share-list-main"
               :data-share-mail="mailKey(item)"
               :aria-current="isSelected(item) ? 'true' : undefined"
               @click="selectedId = mailKey(item)"
             >
               <span>{{ item.subject || tx('shareVisitNoSubject', '(no subject)') }}</span>
               <span class="share-list-from">{{ senderLine(item) }}</span>
+            </button>
+            <!-- A sibling, not a child: buttons cannot nest, and copying a code must not
+                 change which mail is open. -->
+            <button
+              v-if="mailCode(item)"
+              type="button"
+              class="share-list-copy"
+              :data-share-copy-code="mailKey(item)"
+              :title="tx('copyCodeTip', 'Click to copy the code')"
+              :aria-label="`${tx('copyCodeTip', 'Click to copy the code')} ${mailCode(item)}`"
+              @click="copyValue({ kind: 'code', value: mailCode(item) })"
+            >
+              <strong>{{ mailCode(item) }}</strong>
+              <span>{{ tx('shareVisitCopy', 'Copy') }}</span>
             </button>
           </li>
         </ul>
@@ -185,6 +201,9 @@
             :text="selectedMail.text || ''"
             :html="selectedMail.content || ''"
             default-mode="text"
+            :code="mailCode(selectedMail)"
+            :link-confirm="linkConfirm"
+            @copy-value="copyValue"
           />
           <!-- The code is not always the whole point: activation steps and account names
                live in the body too, and dragging a selection inside the sandboxed iframe
@@ -242,6 +261,15 @@
     </div>
     <div v-else data-share-body></div>
     </div>
+
+    <!-- Keyed by attempt so that copying twice is heard twice. -->
+    <p
+      v-if="toast"
+      :key="toastAttempt"
+      class="share-toast"
+      data-share-toast
+      role="status"
+    >{{ toast }}</p>
   </div>
 </template>
 
@@ -293,6 +321,7 @@ const MAX_CATCHUP_PAGES = 40
 // Longer than one poll tick, so a visitor who looked away still catches it, and short
 // enough that it is gone before it can be mistaken for the next arrival.
 const NEW_MAIL_NOTICE_MS = 6000
+const TOAST_MS = 2500
 // Same placeholder the projection uses for an address it cannot parse, so a Binding that
 // only the status frame knows about still gets a label instead of a bare dot.
 const MASKED_ADDRESS = '***'
@@ -300,6 +329,9 @@ const MASKED_ADDRESS = '***'
 const route = useRoute()
 const { t, te, locale } = useI18n()
 const { copy: copyBody, selectableRef: bodySelectableRef } = useCopyWithFallback()
+// Deliberately unbound: the composable then puts its own selectable field on screen, which
+// is visible wherever in the list or the mail body the copy was asked for.
+const { copy: copyText, dismissFallback } = useCopyWithFallback()
 
 const state = ref('loading')
 const mailbox = ref('')
@@ -311,6 +343,11 @@ const rateLimited = ref(false)
 const newMailNotice = ref('')
 const newMailArrival = ref(0)
 const otpEnabled = ref(true)
+// Unknown means confirm: a restored session never sees /share/session again.
+const linkConfirm = ref(true)
+const toast = ref('')
+const toastAttempt = ref(0)
+let toastTimer = null
 const shareType = ref('single')
 const mailboxes = ref([])
 const activeBinding = ref(null)
@@ -369,9 +406,46 @@ function mergeMails(incoming) {
     mails.value = [...byId.values()].sort((a, b) => Number(a.mailId) - Number(b.mailId))
 }
 
+// The only place the list is requested, so linkConfirm cannot be missed by one caller.
+// It is applied before the caller shows any of the mail that came with it.
+async function requestMails(args) {
+    const result = await listShareMails(args)
+    linkConfirm.value = !(result && result.linkConfirm === false)
+    return result
+}
+
+function mailCode(item) {
+    return otpEnabled.value && item && item.code ? String(item.code) : ''
+}
+
+function clearToast() {
+    clearTimeout(toastTimer)
+    toast.value = ''
+}
+
+function dismissCopy() {
+    clearToast()
+    dismissFallback()
+}
+
+async function copyValue({ kind, value }) {
+    const result = await copyText(value)
+    clearToast()
+    toastAttempt.value += 1
+    if (result.copied) {
+        toast.value = kind === 'code'
+            ? tx('codeCopied', 'Code copied')
+            : tx('addressCopied', 'Address copied')
+    } else {
+        toast.value = tx('shareVisitCopyManual', 'Select the code and copy it yourself')
+        result.selectableEl?.addEventListener('blur', dismissFallback, { once: true })
+    }
+    toastTimer = setTimeout(clearToast, TOAST_MS)
+}
+
 async function fetchMails(args) {
     try {
-        const result = await listShareMails(args)
+        const result = await requestMails(args)
         rateLimited.value = false
         justRecovered = false
         return result
@@ -597,6 +671,7 @@ function setActiveBinding(bindingId) {
     activeBinding.value = bindingId
     // No per-Tab memory: coming back selects that Tab's newest mail, same as first paint.
     selectedId.value = ''
+    dismissCopy()
 }
 
 function pickActiveBinding() {
@@ -795,6 +870,7 @@ function enterReady(lid, data) {
 }
 
 function clearMailboxView() {
+    dismissCopy()
     const lid = currentLid()
     if (lid) {
         clearShareSession(lid)
@@ -981,6 +1057,7 @@ async function submitAuthKey() {
 
 function exitShare() {
     polling.stop()
+    dismissCopy()
     pageSecret.value = ''
     justRecovered = false
     newMailToastArmed = false
@@ -1001,6 +1078,8 @@ function exitShare() {
 
 function resetMailbox() {
     polling.stop()
+    dismissCopy()
+    linkConfirm.value = true
     polling.unavailable.value = false
     newMailToastArmed = false
     clearNewMailNotice()
@@ -1017,7 +1096,7 @@ async function beginMailbox() {
         while (pages < MAX_CATCHUP_PAGES) {
             // The cursor is "older than", so it belongs to this catch-up loop only. The poll
             // path asks for the newest page instead, and mergeMails deduplicates by mailId.
-            const result = await listShareMails({
+            const result = await requestMails({
                 sessionToken: sessionToken.value,
                 cursor,
                 bindingId: activeBinding.value,
@@ -1147,6 +1226,7 @@ const clockTimer = setInterval(() => {
 onUnmounted(() => {
     clearInterval(clockTimer)
     clearNewMailNotice()
+    clearToast()
     pageSecret.value = ''
     justRecovered = false
     // The router already drops share:session on a real navigation; doing both here keeps
@@ -1478,11 +1558,64 @@ defineExpose({
     padding: 0;
 }
 
-.share-list button {
+.share-list li {
     display: flex;
-    flex-direction: column;
-    width: 100%;
+    align-items: stretch;
+    gap: 8px;
     margin: 0 0 8px;
+}
+
+.share-list-copy {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-width: 72px;
+    padding: 6px 10px;
+    color: var(--sh-accent);
+    background: var(--sh-accent-soft);
+    border: 1px solid rgba(59, 91, 219, 0.35);
+    border-radius: calc(var(--sh-radius) - 8px);
+}
+
+.share-list-copy strong {
+    font-variant-numeric: tabular-nums;
+    letter-spacing: 0.06em;
+}
+
+.share-list-copy span {
+    font-size: 12px;
+}
+
+.share-list-copy:focus-visible {
+    outline: 2px solid var(--sh-accent);
+    outline-offset: 2px;
+}
+
+/* Above the manual-copy field, which the composable pins to the bottom. */
+.share-toast {
+    position: fixed;
+    z-index: 10000;
+    left: 50%;
+    bottom: 96px;
+    transform: translateX(-50%);
+    max-width: calc(100vw - 32px);
+    width: max-content;
+    margin: 0;
+    padding: 10px 16px;
+    box-sizing: border-box;
+    color: #fff;
+    background: var(--sh-text);
+    border-radius: calc(var(--sh-radius) - 8px);
+    box-shadow: 0 8px 24px rgba(27, 31, 59, 0.25);
+}
+
+.share-list-main {
+    display: flex;
+    flex: 1;
+    min-width: 0;
+    flex-direction: column;
     padding: 10px 12px;
     text-align: left;
     color: var(--sh-text);
@@ -1491,7 +1624,7 @@ defineExpose({
     border-radius: calc(var(--sh-radius) - 8px);
 }
 
-.share-list button[aria-current="true"] {
+.share-list-main[aria-current="true"] {
     border-color: var(--sh-accent);
     background: var(--sh-accent-soft);
 }
@@ -1500,7 +1633,7 @@ defineExpose({
 .share-from,
 .share-detail h2,
 .share-atts button,
-.share-list button span {
+.share-list-main span {
     overflow-wrap: anywhere;
     word-break: break-word;
 }
@@ -1614,6 +1747,7 @@ defineExpose({
     .share-refresh,
     .share-tab,
     .share-list button,
+    .share-list-copy,
     .share-copy-all button,
     .share-atts button {
         min-height: 44px;
