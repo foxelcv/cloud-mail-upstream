@@ -7,6 +7,7 @@ import dayjs from 'dayjs';
 import userService from '../service/user-service';
 import loginService from '../service/login-service';
 import settingService from '../service/setting-service';
+import publicService from '../service/public-service';
 import { t } from '../i18n/i18n'
 import app from '../hono/hono';
 
@@ -22,6 +23,7 @@ const excludePrefixes = [
 
 const excludeExact = [
 	{ method: 'GET', path: '/setting/websiteConfig' },
+	{ method: 'POST', path: '/public/genToken' },
 	{ method: 'POST', path: '/share/session' },
 	{ method: 'GET', path: '/share/mailboxes/status' },
 	{ method: 'GET', path: '/share/mails' },
@@ -136,6 +138,14 @@ app.use('*', async (c, next) => {
 	const method = c.req.method;
 
 	if (matchesExact(method, path, excludeExact) || matchesPrefix(path, excludePrefixes)) {
+		return await next();
+	}
+
+	// 机器接口只认自己的令牌,不看登录态;反过来这把令牌也进不了其它接口。
+	if (path.startsWith('/public/')) {
+		if (!await publicService.verifyToken(c, c.req.header(constant.TOKEN_HEADER))) {
+			throw new BizError(t('publicTokenFail'), 401);
+		}
 		return await next();
 	}
 

@@ -348,12 +348,16 @@ describe('T-05 security share path auth', () => {
 			expect(body.text).toContain('Access denied');
 		});
 
-		// 上游 3.7 删掉了 /init 与 /public:两者不得再有免登录前缀。
-		it.each([
-			['GET', '/init/not-the-secret'],
-			['POST', '/public/genToken']
-		])('%s %s requires JWT', async (method, path) => {
-			requireJwt(await readBody(await api(method, path)));
+		// 上游 3.7 删掉了 /init,不得再有免登录前缀。
+		it('GET /init/<secret> requires JWT', async () => {
+			requireJwt(await readBody(await api('GET', '/init/not-the-secret')));
+		});
+
+		it('POST /public/genToken without JWT is not JWT-gated', async () => {
+			notRequireJwt(await readBody(await api('POST', '/public/genToken', {
+				headers: { 'content-type': 'application/json' },
+				body: '{}'
+			})));
 		});
 
 		it('GET /setting/websiteConfig without JWT is not JWT-gated', async () => {
