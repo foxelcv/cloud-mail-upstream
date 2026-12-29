@@ -39,6 +39,7 @@ vi.mock('@/components/email-scroll/index.vue', async () => {
         default: {
             name: 'emailScroll',
             props: { compact: Boolean, activeId: Number, keyboardNav: Boolean },
+            inheritAttrs: false,
             emits: ['jump'],
             setup(props, { expose }) {
                 list.emailList = reactive([1, 2, 3].map(emailId => ({ emailId, subject: 'S' + emailId, checked: false })))
@@ -198,5 +199,134 @@ describe('all-email view modes', () => {
         await flushPromises()
         expect(pane().exists()).toBe(false)
         expect(activeId()).toBe(0)
+    })
+})
+
+function key(name, init = {}, target = document.body) {
+    const event = new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true, ...init })
+    target.dispatchEvent(event)
+    return event
+}
+
+const overlay = () => wrapper.find('.dialog-stub .detail-stub')
+const tick = async (ms = 0) => {
+    await vi.advanceTimersByTimeAsync(ms)
+    await flushPromises()
+}
+
+describe('all-email keyboard', () => {
+    beforeEach(() => vi.useFakeTimers())
+    afterEach(() => vi.useRealTimers())
+
+    async function mountAt(id, mode = 'page') {
+        useUiStore().mailViewMode = mode
+        await mountView()
+        list.emailList[id - 1].checked = true
+        await flushPromises()
+        list.emailList[id - 1].checked = false
+        await flushPromises()
+    }
+
+    it('Space toggles the preview overlay for the current row in page mode', async () => {
+        await mountAt(2)
+        expect(activeId()).toBe(2)
+        expect(key(' ').defaultPrevented).toBe(true)
+        await tick()
+        expect(overlay().text()).toBe('S2')
+        expect(wrapper.findAllComponents({ name: 'MailDetail' })).toHaveLength(1)
+        key(' ')
+        await tick()
+        expect(overlay().exists()).toBe(false)
+        expect(push).not.toHaveBeenCalled()
+    })
+
+    it('arrows move the highlight at once and load only the mail they stop on', async () => {
+        await mountAt(1)
+        key(' ')
+        await tick()
+        key('ArrowDown')
+        await tick(30)
+        key('ArrowDown', { repeat: true })
+        await tick(30)
+        expect(activeId()).toBe(3)
+        expect(overlay().text()).toBe('S1')
+        await tick(120)
+        expect(overlay().text()).toBe('S3')
+        expect(list.scrollToId.mock.calls.map(c => c[0])).toEqual([2, 3])
+        expect(list.loadMore).toHaveBeenCalled()
+        key('ArrowUp')
+        await tick(120)
+        expect(overlay().text()).toBe('S2')
+    })
+
+    it('Space in a split closes and reopens the pane; Enter opens the page; Escape closes', async () => {
+        await mountAt(2, 'right')
+        expect(pane().exists()).toBe(false)
+        key(' ')
+        await tick()
+        expect(pane().text()).toBe('S2')
+        key(' ')
+        await tick()
+        expect(pane().exists()).toBe(false)
+        key(' ')
+        await tick()
+        key('Escape')
+        await tick()
+        expect(pane().exists()).toBe(false)
+        key('Enter')
+        expect(push).toHaveBeenCalledOnce()
+        expect(useEmailStore().contentData.email.emailId).toBe(2)
+    })
+
+    it('does nothing from inputs, dialogs or with no current row', async () => {
+        await mountView()
+        expect(key(' ').defaultPrevented).toBe(false)
+        list.emailList[0].checked = true
+        await flushPromises()
+        const input = document.body.appendChild(document.createElement('input'))
+        key(' ', {}, input)
+        const dialog = document.body.appendChild(document.createElement('div'))
+        dialog.setAttribute('role', 'dialog')
+        key(' ')
+        await tick()
+        expect(overlay().exists()).toBe(false)
+        dialog.remove()
+        key(' ')
+        await tick()
+        expect(overlay().text()).toBe('S1')
+    })
+
+    it('handles keys forwarded from the mail frame', async () => {
+        await mountAt(2, 'right')
+        await row(2).trigger('click')
+        wrapper.findComponent({ name: 'MailDetail' }).vm.$emit('frame-key', { key: 'Escape', shiftKey: false, repeat: false })
+        await tick()
+        expect(pane().exists()).toBe(false)
+    })
+
+    it('stops listening while the kept-alive page is inactive', async () => {
+        const { defineComponent, h, KeepAlive, ref } = await import('vue')
+        const show = ref(true)
+        const Host = defineComponent({
+            setup: () => () => h(KeepAlive, null, { default: () => show.value ? h(AllEmail) : h('div') })
+        })
+        wrapper = mount(Host, {
+            attachTo: document.body,
+            global: {
+                plugins: [pinia, createI18n({ legacy: false, locale: 'en', messages: { en } })],
+                stubs: { 'el-dialog': true, 'el-dropdown': true, 'el-input': true, 'el-date-picker': true, 'el-select': true, 'el-button': true }
+            }
+        })
+        await flushPromises()
+        list.emailList[0].checked = true
+        await flushPromises()
+        expect(key('Enter').defaultPrevented).toBe(true)
+        show.value = false
+        await flushPromises()
+        expect(key('Enter').defaultPrevented).toBe(false)
+        expect(push).toHaveBeenCalledOnce()
+        show.value = true
+        await flushPromises()
+        expect(key('Enter').defaultPrevented).toBe(true)
     })
 })

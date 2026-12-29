@@ -5,6 +5,7 @@
     <emailScroll ref="sysEmailScroll"
                  :compact="compact"
                  :active-id="activeId"
+                 keyboard-nav
                  :get-emailList="getEmailList"
                  :email-delete="allEmailDelete"
                  :star-add="starAdd"
@@ -54,11 +55,23 @@
                      @update:ratio="setRatio"/>
         <div class="pane-area">
           <MailDetail v-if="openEmail" :key="openEmail.emailId" :summary="openEmail" :source="PANE_SOURCE" embedded
-                      @close="closeMail" @removed="onRemoved" @open-page="openPage(openEmail)"/>
+                      @close="closeMail" @removed="onRemoved" @open-page="openPage(openEmail)" @frame-key="onFrameKey"/>
           <div v-else class="pane-empty">{{ t('mailPaneEmpty') }}</div>
         </div>
       </template>
     </div>
+    <el-dialog :model-value="viewMode === 'page' && !!openEmail" class="mail-preview-dialog" top="5vh"
+               width="min(1000px, 92%)" :fullscreen="smallScreen" :show-close="false" :close-on-press-escape="false"
+               destroy-on-close @update:model-value="value => value || closeMail()" @opened="previewRef?.focus()">
+      <div ref="previewRef" class="preview-body" tabindex="-1">
+        <MailDetail v-if="viewMode === 'page' && openEmail" :key="openEmail.emailId" :summary="openEmail"
+                    :source="PANE_SOURCE" embedded @close="closeMail" @removed="onRemoved"
+                    @open-page="openPage(openEmail)" @frame-key="onFrameKey"/>
+      </div>
+      <template #footer>
+        <div class="preview-hint">{{ t('mailPreviewHint') }}</div>
+      </template>
+    </el-dialog>
     <el-dialog v-model="showBathDelete" :title="$t('clearEmail')" width="335"
                @closed="closedClear">
       <div class="clear-email">
@@ -92,8 +105,9 @@ import ActionTip from '@/components/email-scroll/action-tip.vue'
 import {trimMailSearch} from '@/utils/mail-search.js'
 import {starAdd, starCancel} from "@/request/star.js";
 import emailScroll from "@/components/email-scroll/index.vue"
-import {computed, defineOptions, reactive, ref, shallowRef, watch, onMounted, onBeforeUnmount} from "vue";
-import {useElementSize} from "@vueuse/core";
+import {computed, defineOptions, reactive, ref, shallowRef, watch, onMounted, onBeforeUnmount, onDeactivated} from "vue";
+import {useElementSize, useMediaQuery} from "@vueuse/core";
+import {useMailKeyboard} from "@/composables/useMailKeyboard.js";
 import MailDetail from "@/components/mail-detail/index.vue";
 import SplitHandle from "@/components/mail-detail/split-handle.vue";
 import {clampRatio, isCompactList, resolveViewMode, VIEW_MODES} from "@/utils/mail-view.js";
@@ -293,13 +307,71 @@ function findItem(emailId) {
   return listItems.value.find(item => item.emailId === emailId)
 }
 
+// 连按方向键时高亮立即移动,只给停下来的那一封发详情请求。
+const MOVE_DELAY = 120
+let moveTimer = null
+
+function cancelMove() {
+  clearTimeout(moveTimer)
+  moveTimer = null
+}
+
 function showMail(email) {
+  cancelMove()
   openEmail.value = email
 }
 
 function closeMail() {
+  cancelMove()
   openEmail.value = null
 }
+
+function toggleCurrent() {
+  const item = findItem(activeId.value)
+  if (!item) return false
+  if (openEmail.value && (moveTimer || openEmail.value.emailId === item.emailId)) closeMail()
+  else showMail(item)
+}
+
+function move(step) {
+  const items = listItems.value
+  if (!items.length) return false
+  const index = items.findIndex(item => item.emailId === activeId.value)
+  const next = index < 0 ? 0 : Math.min(items.length - 1, Math.max(0, index + step))
+  activeId.value = items[next].emailId
+  sysEmailScroll.value.scrollToId(activeId.value)
+  if (next >= items.length - 5) sysEmailScroll.value.loadMore()
+  if (!openEmail.value) return
+  cancelMove()
+  moveTimer = setTimeout(() => {
+    moveTimer = null
+    openEmail.value = findItem(activeId.value) ?? null
+  }, MOVE_DELAY)
+}
+
+const previewRef = ref(null)
+const smallScreen = useMediaQuery('(max-width: 767px)')
+const onFrameKey = useMailKeyboard({
+  ' ': toggleCurrent,
+  ArrowUp: () => move(-1),
+  ArrowDown: () => move(1),
+  Enter: () => {
+    const item = findItem(activeId.value)
+    if (!item) return false
+    openPage(item)
+  },
+  Escape: () => {
+    if (!openEmail.value) return false
+    closeMail()
+  }
+}, previewRef)
+
+// 浮层不能跟着跨页面;分栏内容保留,回来还在。
+onDeactivated(() => {
+  cancelMove()
+  if (viewMode.value === 'page') closeMail()
+})
+onBeforeUnmount(cancelMove)
 
 function openPage(email) {
   closeMail()
@@ -473,6 +545,21 @@ async function pullLatest() {
   justify-content: center;
   align-items: center;
   height: 100%;
+  color: var(--secondary-text-color);
+}
+
+.preview-body {
+  height: 75vh;
+  outline: none;
+}
+
+:deep(.mail-preview-dialog.is-fullscreen) .preview-body {
+  height: calc(100vh - 90px);
+}
+
+.preview-hint {
+  text-align: center;
+  font-size: 12px;
   color: var(--secondary-text-color);
 }
 
