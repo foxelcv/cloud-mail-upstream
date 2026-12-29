@@ -127,3 +127,25 @@ describe('性能', () => {
 		expect(elapsed).toBeLessThan(50);
 	});
 });
+
+describe('指令句式:用 / 输入这个数字来登录或验证', () => {
+	it.each([
+		'Use 482913 to sign in.',
+		'Enter 482913 to verify your account.',
+		'482913 to verify your email',
+		'To confirm your email, type 482913 below.',
+		'请输入 482913 完成验证',
+		'使用482913登录您的账号'
+	])('%s', async (text) => {
+		expect(await codeOf(text)).toBe('482913');
+	});
+
+	it.each([
+		'Use SAVE2025 to confirm your order.',
+		'We used 482913 servers to verify the result.',
+		'Join 125000 to sign in and win.',
+		'Enter 482913 draws today. Sign in now.'
+	])('%s → 空', async (text) => {
+		expect(await codeOf(text)).toBe('');
+	});
+});

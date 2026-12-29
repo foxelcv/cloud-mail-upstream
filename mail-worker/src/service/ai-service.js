@@ -259,6 +259,19 @@ function labelledByNoun(folded, nounHits, start) {
 		|| (!/[.!?。\n]/.test(gap) && /(?::|\bis)\s*$/.test(gap));
 }
 
+// 「Use 482913 to sign in」「请输入 482913 完成验证」:句子本身就在指示用户拿这串数字去验证,
+// 不需要出现「码」字。只认纯数字 —— `Use SAVE2025 to confirm your order` 是促销。
+const INSTRUCT_BEFORE = /(?:^|[^a-z])(?:use|enter|type|input|insert)\s+$|(?:输入|輸入|使用|填写|填寫)\s*$/;
+const INSTRUCT_AFTER = /^\s+to (?:verify|confirm|sign ?in|log ?in|authenticate|activate)(?![a-z])|^\s*(?:以|来|來|进行|進行|完成)?(?:验证|驗證|登录|登錄|登入|确认|確認)/;
+const INSTRUCT_PURPOSE = /(?:^|[^a-z])to (?:verify|confirm|sign ?in|log ?in|authenticate|activate)(?![a-z])[^.!?\n]*$/;
+
+function instructed(folded, start, end) {
+	const before = folded.slice(Math.max(0, start - NEIGHBORHOOD), start);
+	const after = folded.slice(end, end + NEIGHBORHOOD);
+	if (INSTRUCT_BEFORE.test(before)) return INSTRUCT_AFTER.test(after) || INSTRUCT_PURPOSE.test(before);
+	return /(?:^|[.!?\n]\s*)$/.test(before) && INSTRUCT_AFTER.test(after);
+}
+
 // 在一段文本内部找最佳候选。主题与正文各自调用一次,**不拼接** —— 拼起来之后主题末尾
 // 紧邻正文开头,主题里的一句「验证码」就会落进正文首个数字的邻域,给它白白背书。
 // 分开扫时,一段文本里的关键词只能服务这段文本自己的候选(唯一例外见 `loneBodyCode`)。
@@ -303,7 +316,8 @@ function scanForCode({ text, folded, strongHits, weakHits, nounHits, negativeHit
 			// 分组/拆字形态本身就像电话号码,只有强关键词能担保。
 			if (!plain) continue;
 			// 弱关键词撑不起句子里的串(「Sign in to see 125000 jobs」「flight AB1234」)。
-			if (!aloneOnLine(text, start, end) && !labelledByNoun(folded, nounHits, start)) continue;
+			if (!aloneOnLine(text, start, end) && !labelledByNoun(folded, nounHits, start)
+				&& !(/^\d+$/.test(value) && instructed(folded, start, end))) continue;
 		}
 		// 纯字母码误判面大:要求强关键词写在它前面且很近。
 		if (letters && !(isStrong && strong.to <= start && strong.distance <= STRONG_DISTANCE
