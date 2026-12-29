@@ -166,6 +166,19 @@ describe('候选边界:逐格与分组', () => {
 		expect(await htmlCode(cells('A7K9Q2', tag))).toBe('A7K9Q2');
 	});
 
+	it.each(['td', 'span'])('%s 逐格混合码保留大小写,不截成残码', async (tag) => {
+		expect(await htmlCode(cells('A7K9q2', tag))).toBe('A7K9q2');
+		expect(await htmlCode(cells('a7K9Q2', tag))).toBe('a7K9Q2');
+	});
+
+	it.each([
+		['末格后带标点', 'Your verification code\n4\n8\n2\n9\n1\n3 .'],
+		['空格与换行混排', 'Your verification code\n4 8 2 9\n1 3'],
+		['一行一位后接有效期', 'Your verification code\n4\n8\n2\n9\n1\n3\n5 minutes left']
+	])('逐格码取完整一串:%s', async (_name, text) => {
+		expect(await codeOf(text)).toBe('482913');
+	});
+
 	it('更长的分组数字不截成短码', async () => {
 		expect(await codeOf('Your OTP for user 123 456 789 is 482913.')).toBe('482913');
 		expect(await codeOf('Your OTP reference 1234 5678 9012')).toBe('');

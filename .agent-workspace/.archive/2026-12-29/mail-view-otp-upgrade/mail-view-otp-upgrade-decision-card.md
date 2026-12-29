@@ -202,16 +202,26 @@ W3:
 
 ## 任务清单
 
-- [ ] T-0 主 AI:D1–D3 落卡 + ADR(甲)+ 共享骨架(i18n 键、设置字段契约、路由)
-- [ ] T-1 W1 识别规则与多语言词表
-- [ ] T-2 W1 `link_confirm` 迁移/设置/下发
-- [ ] T-3 W2 正文渲染:高亮、点击复制、链接改写与拦截、确认页
-- [ ] T-4 W2 分享页适配
-- [ ] T-5 W3 `MailDetail` 抽取 + 分栏 + 自适应 + 紧凑列表
-- [ ] T-6 W3 键盘与空格预览
-- [ ] T-7 W3 快捷建邮箱
-- [ ] T-8 主 AI:设置页开关、e2e、真实浏览器验收(桌面/窄窗/手机宽度)
+- [x] T-0 主 AI:D1–D3 落卡 + ADR(甲)+ 共享骨架(i18n 键、设置字段契约、路由)
+  **Evidence**: files `docs/architecture/ADR-mail-body-frame-same-origin.md`、i18n/设置页骨架 · commit `def0fe5`
+- [x] T-1 W1 识别规则与多语言词表
+  **Evidence**: verify `mail-worker npx vitest run` → 1052 passed · files `ai-service.js`、`otp-lexicon.js` · commit `3dc06fe` `29bbe28` `a7281d6` `4ed322e` + R2 修复(见 Update Log)
+- [x] T-2 W1 `link_confirm` 迁移/设置/下发
+  **Evidence**: verify 后端全量绿 · AC 迁移幂等、分享列表下发 · commit `2b38c69`(合并 `26810da`)
+- [x] T-3 W2 正文渲染:高亮、点击复制、链接改写与拦截、确认页
+  **Evidence**: verify W2 vitest 448 passed + 真实 Chrome 32 项检查 · commit `a35d8b1`(合并 `d1583db`)
+- [x] T-4 W2 分享页适配
+  **Evidence**: AC 刷新后仍需确认(e2e) · commit `b7dd20a`
+- [x] T-5 W3 `MailDetail` 抽取 + 分栏 + 自适应 + 紧凑列表
+  **Evidence**: commit `f1f8e84` `68f3599` `854a7f3`(合并 `4101d2e`) · verify mail-vue vitest 539 passed
+- [x] T-6 W3 键盘与空格预览
+  **Evidence**: commit `d98fdd3` `1d68f00`(收起中的菜单不吞方向键) `4ed322e`(勾选后连读不跳回)
+- [x] T-7 W3 快捷建邮箱
+  **Evidence**: commit `d88a827` · e2e 建邮箱用例绿
+- [x] T-8 主 AI:设置页开关、e2e、真实浏览器验收(桌面/窄窗/手机宽度)
+  **Evidence**: verify 新增 7 条 e2e 在 Chrome 159 全绿;原有 4 条失败经改动前代码对照同样失败(新版 Chrome 空白 404 错误页),与本次无关 · commit `1d68f00`
 - [ ] T-9 Codex 代码评审 → 修复 → 提交并推送
+  **Evidence**: R1 `code-review1.codex.md`(6 采纳 1 驳回,`4ed322e`);R2 `code-review2.codex.md`(0 critical,2 important 均采纳并修复);推送 pending
 - [ ] T-10 征得用户同意 → 备份 → 部署 → 线上冒烟
 
 顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
@@ -225,3 +235,15 @@ W3:
   - R1 · A3 「其他列表零影响」自相矛盾 -> adopted(补生效范围表)
   - R1 · A4 前端部署归属不明 -> rejected(同一部署单元,证据 `wrangler.prod.toml [build]/[assets]`、`.env.release`;仅把事实写明)
 - 2026-12-29 用户批准全部推荐项,开工。ADR 落 `docs/architecture/ADR-mail-body-frame-same-origin.md`。W3 改为与 W1/W2 并行:三包文件不重叠,`SafeMailRenderer` 接口由主 AI 先定(props `code`、`linkConfirm`;emits `copy-value`、`frame-key`)。
+- 2026-12-29 实施与合并:W1/W2/W3 三包并行(独立 worktree),主 AI 逐包复核后合并到本地 main;浏览器验收发现并修复两处单测未覆盖的产品问题(`1d68f00`)。
+- 2026-12-29 代码评审 R1(codex,NEEDS_CHANGES,critical=1 important=4 minor=2,`code-review1.codex.md`):
+  - C1 旧标签页沿用旧 linkConfirm -> rejected(单管理员,全部设置均为刷新后生效;R2 复审同意降级为使用说明)
+  - I1 设置页通用 change() 回写 linkConfirm -> adopted
+  - I2 逐格码吞有效期 / 长编号截短 -> adopted
+  - I3 勾选后连读被新信/翻页抢回位置 -> adopted(改监听唯一勾选 ID,回归放页面单测,e2e 无推送组件测不了)
+  - I4 逐格字母数字混合码 -> adopted · M1 主题强词 + 正文独行 G- 码 -> adopted · M2 日文 e2e 桩代答 -> adopted
+  - commit `4ed322e`
+- 2026-12-29 代码评审 R2(codex,NEEDS_CHANGES,critical=0 important=2,`code-review2.codex.md`):
+  - R2-1 格间换行 + 末格带标点 / 空格换行混排时逐格码被截短 -> adopted(截短的码复制出去是错值,比识别不到更糟)
+  - R2-2 大小写混排的逐格码被截成残码 -> adopted
+  - 修法:候选层统一格规则 `SPLIT_CELL` / `NEXT_CELL`:格内大小写都收,格间空格/换行可混排;换行后的单字符必须后接换行/结尾/标点/下一格才算格,保住「5 minutes left」排除;`partOfLongerRun` 的尾部判定复用同一格规则。先红(4 例:A7K9 / 48291 / 4829)后绿;后端全量 1052 passed。
