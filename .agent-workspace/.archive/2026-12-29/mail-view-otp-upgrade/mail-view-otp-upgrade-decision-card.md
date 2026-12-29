@@ -220,9 +220,10 @@ W3:
   **Evidence**: commit `d88a827` · e2e 建邮箱用例绿
 - [x] T-8 主 AI:设置页开关、e2e、真实浏览器验收(桌面/窄窗/手机宽度)
   **Evidence**: verify 新增 7 条 e2e 在 Chrome 159 全绿;原有 4 条失败经改动前代码对照同样失败(新版 Chrome 空白 404 错误页),与本次无关 · commit `1d68f00`
-- [ ] T-9 Codex 代码评审 → 修复 → 提交并推送
-  **Evidence**: R1 `code-review1.codex.md`(6 采纳 1 驳回,`4ed322e`);R2 `code-review2.codex.md`(0 critical,2 important 均采纳并修复);推送 pending
-- [ ] T-10 征得用户同意 → 备份 → 部署 → 线上冒烟
+- [x] T-9 Codex 代码评审 → 修复 → 提交并推送
+  **Evidence**: R1 `code-review1.codex.md`(6 采纳 1 驳回,`4ed322e`);R2 `code-review2.codex.md`(0 critical,2 important 均采纳并修复);R3 `code-review3.codex.md`(0 critical,3 important 均采纳,`b8cda02`);推送 `3211f3c..b8cda02` 带 [skip ci],`gh run list` 无新运行
+- [x] T-10 征得用户同意 → 备份 → 部署 → 线上冒烟
+  **Evidence**: 备份 `d1-backup-20261229-232023.sql`(80MB,email 3816 行,本地不入库) · 部署版本 `0448d5ce`(回滚目标 `0549bf38`),绑定 db/kv/ai/ws/限流齐全 · D1 `link_confirm=1`、`ai_code=2` · KV 缓存 `aiCode:2 linkConfirm:1 version 309+fork.2` · `/` `/login` `/all-email` `/link` 200,`/link` no-store + no-referrer,未知分享 404,登录接口正常 · 真实 iPhone 验收待用户
 
 顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
 
@@ -253,3 +254,4 @@ W3:
   - R3-3 逐格长串截出前八位 -> adopted(小写长串随撤回消失;大写长串是改动前就有的漏洞,一并堵上)
   - R2-2 改裁决:我改结论 · 新证据:R3-2 复现说明小写格在普通英文里产生误报。改为「挨着小写格的逐格串整串放弃」→ 为空,不存残码;区分大小写的逐格码未见实际样本。
   - 修法:格只收 [A-Z0-9];换行格须后接行尾(可带句末标点)或下一格(`lineCellEnd`);`partOfLongerRun` 对逐格串增加任意大小写续格(`SPLIT_TAIL`)和行首小写前格判定。先红 8 例后绿;三个识别测试文件 198 passed;后端全量 EXIT=0(条数日志被 Playwright 清理 test-results 时删掉);工作台 e2e 7 passed;全量 e2e 26/30,4 条为既有 Chrome 404 页对照失败。
+- 2026-12-29 部署(用户批准):`wrangler d1 export` 备份 → `wrangler deploy --config wrangler.prod.toml`(版本 `0448d5ce`)→ 首个请求跑完迁移(`link_confirm` 列存在,值 1 = 关)→ `UPDATE setting SET ai_code = 2`(仅规则,用户 D2 决定)→ 删除 KV `setting:` 让缓存按 D1 重建(与版本升级后的刷新同一路径;`admin` 字段为空是线上未同时配置 admin/password 变量的稳定态,非本次副作用)。回滚:`wrangler rollback 0549bf38`;`ai_code` 改回 1 需同样删 KV 缓存。使用限制:切换链接确认后,其他已打开的标签页刷新一次才生效。
