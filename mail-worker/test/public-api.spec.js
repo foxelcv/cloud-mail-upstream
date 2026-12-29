@@ -180,23 +180,28 @@ describe('emailList', () => {
 		expect(await states({})).toEqual([[deleted, 1], [trashed, 1], [kept, 0]]);
 	});
 
-	it('3.7 收进来的邮件查得到,包括没有对应账号的收件地址', async () => {
+	it('3.7 收进来的邮件查得到,开了无人收件时包括没有账号的地址', async () => {
 		await post('/public/addUser', { list: [{ email: 'inbox@example.com' }] }, token);
-		for (const to of ['inbox@example.com', 'nobody-here@example.com']) {
-			const ctx = createExecutionContext();
-			await worker.email({
-				from: 'noreply@out.test',
-				to,
-				raw: new Response(`From: Out <noreply@out.test>\r\nTo: ${to}\r\nSubject: Hello ${to}\r\nContent-Type: text/plain\r\n\r\nplain body\r\n`).body,
-				setReject(reason) {
-					throw new Error(reason);
-				}
-			}, env, ctx);
-			await waitOnExecutionContext(ctx);
+		await settingService.set(c, { noRecipient: settingConst.noRecipient.OPEN });
+		try {
+			for (const to of ['inbox@example.com', 'nobody-here@example.com']) {
+				const ctx = createExecutionContext();
+				await worker.email({
+					from: 'noreply@out.test',
+					to,
+					raw: new Response(`From: Out <noreply@out.test>\r\nTo: ${to}\r\nSubject: Hello ${to}\r\nContent-Type: text/plain\r\n\r\nplain body\r\n`).body,
+					setReject(reason) {
+						throw new Error(reason);
+					}
+				}, env, ctx);
+				await waitOnExecutionContext(ctx);
 
-			expect(await list({ toEmail: to, type: 0, isDel: 0 })).toMatchObject([
-				{ toEmail: to, sendEmail: 'noreply@out.test', sendName: 'Out', subject: `Hello ${to}`, text: expect.stringContaining('plain body') }
-			]);
+				expect(await list({ toEmail: to, type: 0, isDel: 0 })).toMatchObject([
+					{ toEmail: to, sendEmail: 'noreply@out.test', sendName: 'Out', subject: `Hello ${to}`, text: expect.stringContaining('plain body') }
+				]);
+			}
+		} finally {
+			await settingService.set(c, { noRecipient: settingConst.noRecipient.CLOSE });
 		}
 	});
 });
