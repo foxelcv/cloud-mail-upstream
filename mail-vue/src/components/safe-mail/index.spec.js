@@ -47,7 +47,7 @@ describe('SafeMailRenderer per-consumer default (AC-SEC-01, AC-SEC-24)', () => {
         expect(wrapper.find('pre.safe-mail-text').exists()).toBe(false)
         expect(frame.attributes('sandbox')).toBe(IFRAME_SANDBOX)
         expect(frame.attributes('sandbox')).not.toMatch(/allow-scripts/)
-        expect(frame.attributes('sandbox')).not.toMatch(/allow-same-origin/)
+        expect(frame.attributes('sandbox')).toMatch(/allow-same-origin/)
         expect(frame.attributes('srcdoc')).toContain('Acme Weekly')
         expect(frame.attributes('srcdoc')).toContain("script-src 'none'")
     })

@@ -101,6 +101,12 @@ const routes = [
         component: () => import('@/views/share/index.vue')
     },
     {
+        // External link confirmation. Top level on purpose: no layout, no login.
+        path: '/link',
+        name: 'link',
+        component: () => import('@/views/link/index.vue')
+    },
+    {
         path: '/:pathMatch(.*)*',
         name: '404',
         component: () => import('@/views/404/index.vue')
@@ -187,6 +193,10 @@ export function createAppRouter(history) {
         if (to.name === 'share') {
             captureShareSecret(to.params.lid)
             clearOtherShareSessions(to.params.lid)
+            return next()
+        }
+
+        if (to.name === 'link') {
             return next()
         }
 

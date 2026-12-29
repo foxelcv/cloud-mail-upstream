@@ -1,10 +1,15 @@
 /**
  * SafeMailRenderer document builder.
  *
- * Sandbox choice (AC-SEC-07 / AC-SEC-09):
+ * Sandbox choice (AC-SEC-07 / AC-SEC-09, partly superseded by
+ * docs/architecture/ADR-mail-body-frame-same-origin.md):
  *   allow-popups — target=_blank can open a tab
  *   allow-popups-to-escape-sandbox — that tab is a normal page
- *   never allow-scripts / allow-same-origin
+ *   allow-same-origin — the host can intercept clicks and mark copyable values
+ *   never allow-scripts: together with allow-same-origin it voids the sandbox
+ *
+ * Link confirmation does not depend on the host listeners (WebKit 218086 never fires
+ * them): external links are rewritten to the /link page before the frame sees them.
  *
  * Remote images load by default (AC-SEC-23). The sender can see
  * visitor IP, time, and User-Agent. Accepted product trade-off.
@@ -14,7 +19,7 @@
  */
 
 export const IFRAME_SANDBOX =
-    'allow-popups allow-popups-to-escape-sandbox'
+    'allow-popups allow-popups-to-escape-sandbox allow-same-origin'
 
 export const INNER_CSP = "script-src 'none'"
 
@@ -55,70 +60,134 @@ export function resolveView({ text, html, mode, preferredDefault = 'text' } = {}
     return { view: 'text', notice: null, defaultMode: wanted }
 }
 
-function readAttr(attrs, name) {
-    const quoted = attrs.match(
-        new RegExp(`\\b${name}\\s*=\\s*(['"])([\\s\\S]*?)\\1`, 'i')
-    )
-    if (quoted) return { raw: quoted[0], value: quoted[2] }
-    const bare = attrs.match(
-        new RegExp(`\\b${name}\\s*=\\s*([^\\s>]+)`, 'i')
-    )
-    if (bare) {
-        return { raw: bare[0], value: bare[1].replace(/['"]/g, '') }
+// Same-origin made links inside a nested frame navigable; <template> may carry a
+// declarative shadow root that DOMParser leaves inert but the frame would attach.
+const REMOVED_ELEMENTS = 'base,iframe,frame,object,embed,template'
+const LINK_PROTOCOLS = new Set(['http:', 'https:', 'mailto:', 'tel:'])
+const XLINK_NS = 'http://www.w3.org/1999/xlink'
+
+// The canonical address, or '' when it must not be a link. There is deliberately no
+// base URL: in srcdoc a relative address would resolve against this application.
+export function safeHref(raw) {
+    let value = String(raw ?? '').replace(/[\t\n\r]/g, '').trim()
+    if (value.startsWith('//')) value = `https:${value}`
+    let parsed
+    try {
+        parsed = new URL(value)
+    } catch {
+        return ''
     }
-    return null
+    return LINK_PROTOCOLS.has(parsed.protocol) ? parsed.href : ''
 }
 
-function writeAttr(attrs, name, value, existing) {
-    const assignment = `${name}="${value}"`
-    if (existing) return attrs.replace(existing.raw, assignment)
-    return `${attrs} ${assignment}`
+export function isWebUrl(url) {
+    return /^https?:/i.test(url)
 }
 
-function rewriteAnchorAttrs(raw) {
-    let attrs = raw || ''
-    const target = readAttr(attrs, 'target')
-    attrs = writeAttr(attrs, 'target', '_blank', target)
-    const rel = readAttr(attrs, 'rel')
-    const tokens = new Set(
-        (rel ? rel.value : '')
-            .split(/\s+/)
-            .filter(Boolean)
-            .map((token) => token.toLowerCase())
-    )
-    tokens.add('noopener')
-    tokens.add('noreferrer')
-    attrs = writeAttr(attrs, 'rel', [...tokens].join(' '), rel)
-    return attrs
+export function confirmUrl(url, origin = window.location.origin) {
+    return `${origin}/link#${encodeURIComponent(url)}`
 }
 
-export function rewriteAnchors(html) {
-    if (typeof html !== 'string' || !html) return html || ''
-    return html.replace(/<a\b([^>]*?)>/gi, (_full, attrs) => {
-        return `<a${rewriteAnchorAttrs(attrs)}>`
+function allElements(doc) {
+    return [...doc.querySelectorAll('*')]
+}
+
+function isLink(el) {
+    return el.localName === 'a' || el.localName === 'area'
+}
+
+// SMIL can point an SVG link somewhere else without any script.
+function isHrefAnimation(el) {
+    return (el.localName === 'animate' || el.localName === 'set')
+        && /href/i.test(el.getAttribute('attributeName') || '')
+}
+
+function linkAttributes(el) {
+    return [...el.attributes].filter((attr) => (
+        attr.name === 'href' || attr.name === 'xlink:href'
+        || (attr.namespaceURI === XLINK_NS && attr.localName === 'href')
+    ))
+}
+
+function rewriteLink(el, linkConfirm, origin) {
+    let original = ''
+    // href wins over xlink:href when an SVG link carries both.
+    const attrs = linkAttributes(el).sort((a, b) => (a.name === 'href' ? -1 : b.name === 'href' ? 1 : 0))
+    for (const attr of attrs) {
+        const url = safeHref(attr.value)
+        if (!url) {
+            el.removeAttributeNode(attr)
+        } else if (linkConfirm && isWebUrl(url)) {
+            original = original || url
+            attr.value = confirmUrl(url, origin)
+        } else {
+            attr.value = url
+        }
+    }
+    el.removeAttribute('ping')
+    el.removeAttribute('attributionsrc')
+    el.setAttribute('target', '_blank')
+    const rel = new Set((el.getAttribute('rel') || '').toLowerCase().split(/\s+/).filter(Boolean))
+    rel.add('noopener')
+    rel.add('noreferrer')
+    el.setAttribute('rel', [...rel].join(' '))
+    if (original) el.setAttribute('data-safe-link', original)
+}
+
+function sanitize(doc, linkConfirm, origin) {
+    doc.querySelectorAll(REMOVED_ELEMENTS).forEach((el) => el.remove())
+    for (const el of allElements(doc)) {
+        if (isHrefAnimation(el)) {
+            el.remove()
+            continue
+        }
+        // Reserved for the host: a mail must not be able to name its own targets.
+        el.removeAttribute('data-safe-link')
+        el.removeAttribute('data-mail-copy')
+        if (isLink(el)) rewriteLink(el, linkConfirm, origin)
+    }
+}
+
+// Serialising and parsing again is not guaranteed to give the same tree, so the string
+// the frame will actually parse is checked once more.
+function assertClean(srcdoc, linkConfirm, origin) {
+    const doc = new DOMParser().parseFromString(srcdoc, 'text/html')
+    const clean = !doc.querySelector(REMOVED_ELEMENTS) && allElements(doc).every((el) => {
+        if (isHrefAnimation(el)) return false
+        if (!isLink(el)) return true
+        return linkAttributes(el).every((attr) => {
+            const url = safeHref(attr.value)
+            if (!url) return false
+            return !linkConfirm || !isWebUrl(url) || attr.value.startsWith(`${origin}/link#`)
+        })
     })
+    if (!clean) {
+        throw new Error('SAFE_MAIL_SRCDOC_UNSTABLE')
+    }
 }
 
-export function buildSrcdoc(html) {
+export function buildSrcdoc(html, { linkConfirm = true, origin = window.location.origin } = {}) {
     if (typeof html !== 'string') {
         throw new Error('SAFE_MAIL_SRCDOC_INVALID')
     }
-    const rewritten = rewriteAnchors(html)
-    if (/<head[\s>]/i.test(rewritten)) {
-        return rewritten.replace(/<head([^>]*)>/i, `<head$1>${CSP_META}${VIEWPORT_META}${FRAME_STYLE}`)
+    const doc = new DOMParser().parseFromString(html, 'text/html')
+    sanitize(doc, linkConfirm, origin)
+    doc.head.insertAdjacentHTML('afterbegin', CSP_META + VIEWPORT_META + FRAME_STYLE)
+
+    let doctype = ''
+    if (doc.doctype) {
+        doctype = new XMLSerializer().serializeToString(doc.doctype)
+    } else if (!/<(html|head)[\s>]/i.test(html)) {
+        doctype = '<!DOCTYPE html>'
     }
-    if (/<html[\s>]/i.test(rewritten)) {
-        return rewritten.replace(
-            /<html([^>]*)>/i,
-            `<html$1><head>${CSP_META}${VIEWPORT_META}${FRAME_STYLE}</head>`
-        )
-    }
-    return `<!DOCTYPE html><html><head><meta charset="utf-8">${CSP_META}${VIEWPORT_META}${FRAME_STYLE}</head><body>${rewritten}</body></html>`
+    const srcdoc = doctype + doc.documentElement.outerHTML
+    assertClean(srcdoc, linkConfirm, origin)
+    return srcdoc
 }
 
-export function tryBuildSrcdoc(html) {
+export function tryBuildSrcdoc(html, options) {
     try {
-        return { ok: true, srcdoc: buildSrcdoc(html) }
+        return { ok: true, srcdoc: buildSrcdoc(html, options) }
     } catch (err) {
         console.error('[SafeMailRenderer] srcdoc build failed', err)
         return { ok: false, srcdoc: '', error: err }
@@ -128,7 +197,6 @@ export function tryBuildSrcdoc(html) {
 export function isSafeSandbox(sandbox) {
     const tokens = String(sandbox || '').trim().split(/\s+/).filter(Boolean)
     return !tokens.includes('allow-scripts')
-        && !tokens.includes('allow-same-origin')
 }
 
 export function supportsSrcdoc() {

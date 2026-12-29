@@ -20,6 +20,11 @@ export function isAnonymousShareVisit(pathname = '', token = '') {
     return !token && /(?:^|\/)s\/[^/]+/i.test(String(pathname || ''))
 }
 
+// Exact path: a mail folder may also be named "link".
+export function isLinkConfirmVisit(pathname = '') {
+    return /^\/link\/?$/i.test(String(pathname || ''))
+}
+
 export async function init() {
     document.title = '\u200B'
 
@@ -30,7 +35,8 @@ export async function init() {
 
     i18n.global.locale.value = settingStore.lang
 
-    if (isAnonymousShareVisit(window.location.pathname, token)) {
+    // The confirm page needs no site settings or user, signed in or not.
+    if (isLinkConfirmVisit(window.location.pathname) || isAnonymousShareVisit(window.location.pathname, token)) {
         return
     }
 
