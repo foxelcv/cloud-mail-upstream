@@ -1,0 +1,202 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { flushPromises, mount } from '@vue/test-utils'
+import { createPinia, setActivePinia } from 'pinia'
+import { createI18n } from 'vue-i18n'
+import { useUiStore } from '@/store/ui.js'
+import { useUserStore } from '@/store/user.js'
+import { useAccountStore } from '@/store/account.js'
+import { useEmailStore } from '@/store/email.js'
+import { useSettingStore } from '@/store/setting.js'
+import en from '@/i18n/en.js'
+
+const size = vi.hoisted(() => ({}))
+vi.mock('@vueuse/core', async importOriginal => {
+    const { ref } = await import('vue')
+    size.width = ref(1400)
+    size.height = ref(800)
+    return { ...await importOriginal(), useElementSize: () => size }
+})
+
+const push = vi.hoisted(() => vi.fn())
+vi.mock('@/router/index.js', () => ({ default: { push } }))
+vi.mock('@/websocket/client.js', () => ({
+    allEmailWs: { start: vi.fn(), stop: vi.fn(), sync: vi.fn(), retryNow: vi.fn() },
+    isAutoRefreshEnabled: () => false
+}))
+vi.mock('@/request/all-email.js', () => ({
+    allEmailList: vi.fn(), allEmailDelete: vi.fn(), allEmailBatchDelete: vi.fn(), allEmailLatest: vi.fn()
+}))
+vi.mock('@/request/star.js', () => ({ starAdd: vi.fn(), starCancel: vi.fn() }))
+vi.mock('@iconify/vue', () => ({ Icon: { name: 'Icon', template: '<span />' } }))
+vi.mock('@/components/email-scroll/action-tip.vue', () => ({
+    default: { props: ['label'], template: '<span :data-tip="label"><slot /></span>' }
+}))
+
+const list = vi.hoisted(() => ({ scrollToId: null, loadMore: null, emailList: null }))
+vi.mock('@/components/email-scroll/index.vue', async () => {
+    const { reactive } = await import('vue')
+    return {
+        default: {
+            name: 'emailScroll',
+            props: { compact: Boolean, activeId: Number, keyboardNav: Boolean },
+            emits: ['jump'],
+            setup(props, { expose }) {
+                list.emailList = reactive([1, 2, 3].map(emailId => ({ emailId, subject: 'S' + emailId, checked: false })))
+                list.scrollToId = vi.fn()
+                list.loadMore = vi.fn()
+                expose({
+                    emailList: list.emailList, scrollToId: list.scrollToId, loadMore: list.loadMore,
+                    refreshList: vi.fn(), addItem: vi.fn(), firstLoad: false, latestEmail: null
+                })
+                return { rows: list.emailList }
+            },
+            template: `<div class="list-stub"><slot name="first" />
+              <div v-for="row in rows" :key="row.emailId" class="row" :data-id="row.emailId" @click="$emit('jump', row)">
+                <label class="el-checkbox"><input type="checkbox" v-model="row.checked" @click.stop /></label>
+              </div></div>`
+        }
+    }
+})
+vi.mock('@/components/mail-detail/index.vue', () => ({
+    default: {
+        name: 'MailDetail',
+        props: ['summary', 'source', 'embedded'],
+        emits: ['close', 'removed', 'open-page', 'frame-key'],
+        template: '<div class="detail-stub">{{ summary.subject }}</div>'
+    }
+}))
+
+setActivePinia(createPinia())
+const { default: AllEmail } = await import('@/views/all-email/index.vue')
+
+let wrapper
+let pinia
+async function mountView() {
+    wrapper = mount(AllEmail, {
+        attachTo: document.body,
+        global: {
+            plugins: [pinia, createI18n({ legacy: false, locale: 'en', messages: { en } })],
+            mocks: {},
+            stubs: {
+                'el-dialog': {
+                    props: ['modelValue'],
+                    template: '<div v-if="modelValue" class="dialog-stub" role="dialog"><slot /><slot name="footer" /></div>'
+                },
+                'el-dropdown': { emits: ['command'], template: '<div class="dropdown-stub"><slot /><slot name="dropdown" /></div>' },
+                'el-dropdown-menu': { template: '<div><slot /></div>' },
+                'el-dropdown-item': { template: '<div><slot /></div>' },
+                'el-input': true, 'el-date-picker': true, 'el-select': true, 'el-option': true, 'el-button': true
+            }
+        }
+    })
+    await flushPromises()
+    return wrapper
+}
+
+const row = id => wrapper.find(`.row[data-id="${id}"]`)
+const activeId = () => wrapper.findComponent({ name: 'emailScroll' }).props('activeId')
+const pane = () => wrapper.find('.pane-area .detail-stub')
+
+beforeEach(() => {
+    vi.clearAllMocks()
+    if (size.width) {
+        size.width.value = 1400
+        size.height.value = 800
+    }
+    pinia = createPinia()
+    setActivePinia(pinia)
+    useUserStore().user = { userId: 1, permKeys: ['*'] }
+    useSettingStore().settings = { addEmail: 0, manyEmail: 0 }
+})
+
+afterEach(() => {
+    wrapper?.unmount()
+    document.body.innerHTML = ''
+})
+
+describe('all-email view modes', () => {
+    it('keeps page mode as before: a row click routes to the content page', async () => {
+        await mountView()
+        await row(2).trigger('click')
+        expect(push).toHaveBeenCalledWith({ name: 'content', params: { mailbox: 'all-mail' } })
+        expect(useEmailStore().contentData.delType).toBe('physics')
+        expect(wrapper.find('[role="separator"]').exists()).toBe(false)
+    })
+
+    it('split mode shows the mail in the pane without routing', async () => {
+        useUiStore().mailViewMode = 'right'
+        await mountView()
+        expect(wrapper.find('.pane-area').text()).toContain(en.mailPaneEmpty)
+        await row(2).trigger('click')
+        expect(push).not.toHaveBeenCalled()
+        expect(pane().text()).toBe('S2')
+        expect(activeId()).toBe(2)
+        expect(wrapper.findComponent({ name: 'emailScroll' }).props('compact')).toBe(true)
+        wrapper.findComponent({ name: 'MailDetail' }).vm.$emit('close')
+        await flushPromises()
+        expect(pane().exists()).toBe(false)
+    })
+
+    it('opens the full page from the pane header', async () => {
+        useUiStore().mailViewMode = 'right'
+        await mountView()
+        await row(2).trigger('click')
+        wrapper.findComponent({ name: 'MailDetail' }).vm.$emit('open-page')
+        expect(push).toHaveBeenCalledOnce()
+        expect(useEmailStore().contentData.email.emailId).toBe(2)
+    })
+
+    it('degrades by measured size, keeps the preference and the current row', async () => {
+        useUiStore().mailViewMode = 'right'
+        await mountView()
+        await row(2).trigger('click')
+        size.width.value = 700
+        await flushPromises()
+        expect(wrapper.find('[role="separator"]').attributes('aria-orientation')).toBe('horizontal')
+        size.width.value = 500
+        await flushPromises()
+        expect(wrapper.find('[role="separator"]').exists()).toBe(false)
+        expect(wrapper.find('.dialog-stub').exists()).toBe(false)
+        expect(activeId()).toBe(2)
+        expect(useUiStore().mailViewMode).toBe('right')
+        expect(wrapper.find('[data-tip*="' + en.mailViewNarrow + '"]').exists()).toBe(true)
+    })
+
+    it('ignores the 0x0 measurement of a detached keep-alive page', async () => {
+        useUiStore().mailViewMode = 'right'
+        await mountView()
+        await row(2).trigger('click')
+        size.width.value = 0
+        size.height.value = 0
+        await flushPromises()
+        expect(pane().text()).toBe('S2')
+    })
+
+    it('resizes with the keyboard inside 25-75% and remembers it per direction', async () => {
+        useUiStore().mailViewMode = 'right'
+        await mountView()
+        const handle = wrapper.find('[role="separator"]')
+        expect(handle.attributes('aria-valuenow')).toBe('50')
+        await handle.trigger('keydown', { key: 'ArrowLeft' })
+        expect(useUiStore().mailSplitRatio.right).toBeCloseTo(0.48)
+        await handle.trigger('keydown', { key: 'End' })
+        await handle.trigger('keydown', { key: 'ArrowRight' })
+        expect(handle.attributes('aria-valuenow')).toBe('75')
+        expect(useUiStore().mailSplitRatio.bottom).toBe(0.5)
+    })
+
+    it('clears the pane when the mail is gone or the account switches', async () => {
+        useUiStore().mailViewMode = 'right'
+        await mountView()
+        await row(2).trigger('click')
+        list.emailList.splice(1, 1)
+        await flushPromises()
+        expect(pane().exists()).toBe(false)
+        expect(activeId()).toBe(0)
+        await row(3).trigger('click')
+        useAccountStore().currentAccountId = 5
+        await flushPromises()
+        expect(pane().exists()).toBe(false)
+        expect(activeId()).toBe(0)
+    })
+})
