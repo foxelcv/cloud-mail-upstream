@@ -278,14 +278,21 @@ describe('all-email keyboard', () => {
         expect(push).not.toHaveBeenCalled()
     })
 
-    it('Space at the end of the last mail stays put; a loading body is not skipped', async () => {
+    it('Space at the end of the last loaded mail asks for the next page and stays put; a loading body is not skipped', async () => {
         await mountAt(3)
         key(' ')
         await tick()
+        list.loadMore.mockClear()
         key(' ')
         await tick()
         expect(overlay().text()).toBe('S3')
         expect(activeId()).toBe(3)
+        expect(list.loadMore).toHaveBeenCalledOnce()
+        list.emailList.push({ emailId: 4, subject: 'S4', checked: false })
+        await flushPromises()
+        key(' ')
+        await tick()
+        expect(overlay().text()).toBe('S4')
 
         key('Escape')
         await tick()
@@ -295,7 +302,7 @@ describe('all-email keyboard', () => {
         detail.result = 'busy'
         key(' ')
         await tick()
-        expect(overlay().text()).toBe('S2')
+        expect(overlay().text()).toBe('S3')
     })
 
     it('Shift+Space pages up and never moves to another mail', async () => {
@@ -319,6 +326,20 @@ describe('all-email keyboard', () => {
         await tick()
         expect(overlay().text()).toBe('S2')
         expect(detail.calls).toEqual([])
+    })
+
+    it('Shift+Space while an arrow move is pending pages up the shown mail and keeps the arrow schedule', async () => {
+        await mountAt(1)
+        key(' ')
+        await tick()
+        key('ArrowDown')
+        await tick(30)
+        key(' ', { shiftKey: true })
+        await tick()
+        expect(overlay().text()).toBe('S1')
+        expect(detail.calls).toEqual([[1, -1]])
+        await tick(120)
+        expect(overlay().text()).toBe('S2')
     })
 
     it('arrows move the highlight at once and load only the mail they stop on', async () => {

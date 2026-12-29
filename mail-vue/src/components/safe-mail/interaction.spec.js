@@ -151,6 +151,30 @@ describe('frameScroller', () => {
         expect(found.scroller).toBe(doc.scrollingElement || doc.documentElement)
     })
 
+    // 切到纯文本再切回 HTML 会新建一个框:它还没 load,不能沿用上一个框的「已加载」。
+    it('reports pending again for a frame rebuilt after switching views', async () => {
+        const wrapper = mountMail({ ...HTML, text: 'plain' })
+        await loadFrame(wrapper)
+        const [plain, html] = wrapper.findAll('.safe-mail-toggle button')
+        await plain.trigger('click')
+        await html.trigger('click')
+        expect(wrapper.vm.frameScroller()).toBe('pending')
+        await loadFrame(wrapper)
+        expect(wrapper.vm.frameScroller()).not.toBe('pending')
+    })
+
+    // 邮件样式 html,body{height:100%} 加上注入的 overflow:auto,滚动的是 body 不是根。
+    it('hands out the body when the body is what scrolls', async () => {
+        const wrapper = mountMail(HTML)
+        const doc = await loadFrame(wrapper)
+        const root = doc.scrollingElement || doc.documentElement
+        Object.defineProperty(root, 'scrollHeight', { configurable: true, get: () => 600 })
+        Object.defineProperty(root, 'clientHeight', { configurable: true, get: () => 600 })
+        Object.defineProperty(doc.body, 'scrollHeight', { configurable: true, get: () => 2600 })
+        Object.defineProperty(doc.body, 'clientHeight', { configurable: true, get: () => 600 })
+        expect(wrapper.vm.frameScroller().scroller).toBe(doc.body)
+    })
+
     it('has no frame in the plain text view', () => {
         expect(mountMail({ text: 'hello', defaultMode: 'text' }).vm.frameScroller()).toBeNull()
     })

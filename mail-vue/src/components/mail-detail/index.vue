@@ -46,7 +46,7 @@
         <div class="email-title">
           {{ email.subject }}
         </div>
-        <div class="content">
+        <div ref="contentRef" class="content">
           <div class="email-info">
             <div class="address-meta">
               <div class="send"><span class="send-source">{{$t('from')}}</span>
@@ -279,6 +279,13 @@ const canDelete = computed(() => hasPerm(props.source.delType === 'physics' ? 'a
 
 const scrollbarRef = ref(null)
 const rendererRef = ref(null)
+const contentRef = ref(null)
+
+// 最后一块内容(正文或附件)的底边:它下面只剩边距,翻到这里就算读完。元素盒子不含外边距。
+function contentBottom() {
+  const blocks = [...(contentRef.value?.children ?? [])]
+  return blocks.length ? Math.max(...blocks.map(el => el.getBoundingClientRect().bottom)) : undefined
+}
 
 function scrollState(element, scroller = element) {
   const {top, bottom} = element.getBoundingClientRect()
@@ -302,7 +309,7 @@ function pageScroll(direction) {
   const found = rendererRef.value?.frameScroller?.() ?? null
   if (found === 'pending') return 'busy'
   const frame = found && {...scrollState(found.element, found.scroller), contentHeight: contentHeight(found.scroller)}
-  const plan = planPageStep(scrollState(wrap), frame, direction)
+  const plan = planPageStep({...scrollState(wrap), contentBottom: contentBottom()}, frame, direction)
   if (!plan) return 'end'
   const target = plan.target === 'frame' ? found.scroller : wrap
   target.scrollTop += plan.by

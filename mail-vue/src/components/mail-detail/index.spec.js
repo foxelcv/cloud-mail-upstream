@@ -144,6 +144,10 @@ describe('MailDetail', () => {
             const wrapper = mountDetail()
             await flushPromises()
             const wrap = scrollState(outerWrap(wrapper), { clientHeight: 500, scrollHeight: 1500 })
+            // 最后一块内容的底边在滚动区底上 20px(下面是边距),随滚动上移。
+            for (const block of wrapper.find('.content').element.children) {
+                block.getBoundingClientRect = () => ({ top: 0, bottom: 1480 - wrap.scrollTop })
+            }
             expect(wrapper.vm.pageScroll(1)).toBe('scrolled')
             expect(wrap.scrollTop).toBe(450)
             wrap.scrollTop = 1000

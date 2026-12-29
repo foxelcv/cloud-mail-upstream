@@ -243,9 +243,9 @@ W3:
 顺序:T-0 → W1 与 W2 并行 → W3(依赖 W2 的 `SafeMailRenderer` 接口)→ 收尾。
 
 - [x] T-11 增补 A:`planPageStep` + `MailDetail.pageScroll` + 全部邮件空格连读 + 键位放行 + 提示文案
-  **Evidence**: files `utils/mail-page-scroll.js`(新)、`components/mail-detail/index.vue`、`components/safe-mail/index.vue`、`views/all-email/index.vue`、`utils/keyboard-guard.js`、`composables/useMailKeyboard.js`、i18n · 变体扫描:`useMailKeyboard` 仅全部邮件使用,`toggleCurrent` 无残留 · commit pending
+  **Evidence**: commit `892a3fc`(实现)+ R4 修复提交(见 T-13)· files `mail-vue/src/utils/mail-page-scroll.js:41`(planPageStep)、`components/mail-detail/index.vue:306`(pageScroll)、`components/safe-mail/index.vue:290`(frameScroller)、`views/all-email/index.vue:343,357`(readOn / readNext)、`utils/keyboard-guard.js:27`(Shift 仅放行空格)· AC 增补 A「成功状态」四条:一直按空格读完(翻页 + 到底换信)、Shift+空格上翻不换信、独立页 ↓ 后空格预览、未加载完不跳 · 变体扫描:`git grep -n "useMailKeyboard(\|toggleCurrent" -- mail-vue/src ':!*.spec.js'` 仅全部邮件使用,无残留
 - [x] T-12 增补 A:单测 + e2e(真实 Chrome)
-  **Evidence**: mail-vue vitest 562 passed(新增 23,先红后绿);工作台 e2e 8 passed(Chrome 159),含长邮件分栏翻页 / Shift+空格上翻 / 到底切下一封;短邮件一下切下一封(加 `TAIL_SLACK` 前 2 下、加后 1 下,唯一变量翻转)
+  **Evidence**: `cd mail-vue; node node_modules/vitest/vitest.mjs run` → Test Files 40 passed, Tests 568 passed, EXIT=0 · `cd tests/e2e; pnpm exec playwright test -c zz-local.config.js specs/all-mail-workbench.spec.js` → 10 passed, EXIT=0(Chrome 159)· 覆盖 AC:分栏长邮件翻页 + Shift+空格上翻 + 到底换信(`all-mail-workbench.spec.js:120`)、下分栏每步不越过已见区间(`:151`)、独立页短邮件一下换信(`:90`)、不点击 ↓ + 空格预览(`:188`,`--repeat-each=8` EXIT=0)
 - [ ] T-13 增补 A:Codex 代码评审 → 修复 → 推送([skip ci])
 - [ ] T-14 增补 A:备份 → 部署 → 线上冒烟
 
@@ -278,3 +278,13 @@ W3:
   - 修法:格只收 [A-Z0-9];换行格须后接行尾(可带句末标点)或下一格(`lineCellEnd`);`partOfLongerRun` 对逐格串增加任意大小写续格(`SPLIT_TAIL`)和行首小写前格判定。先红 8 例后绿;三个识别测试文件 198 passed;后端全量 EXIT=0(条数日志被 Playwright 清理 test-results 时删掉);工作台 e2e 7 passed;全量 e2e 26/30,4 条为既有 Chrome 404 页对照失败。
 - 2026-12-29 部署(用户批准):`wrangler d1 export` 备份 → `wrangler deploy --config wrangler.prod.toml`(版本 `0448d5ce`)→ 首个请求跑完迁移(`link_confirm` 列存在,值 1 = 关)→ `UPDATE setting SET ai_code = 2`(仅规则,用户 D2 决定)→ 删除 KV `setting:` 让缓存按 D1 重建(与版本升级后的刷新同一路径;`admin` 字段为空是线上未同时配置 admin/password 变量的稳定态,非本次副作用)。回滚:`wrangler rollback 0549bf38`;`ai_code` 改回 1 需同样删 KV 缓存。使用限制:切换链接确认后,其他已打开的标签页刷新一次才生效。
 - 2026-12-29 增补 A(空格连读)实施:用户指出「点击已打开,空格多余」,对照 Outlook 单键阅读 / Thunderbird / Gmail 后用户批准:空格 = 翻页、到底切下一封,Shift+空格上翻,独立页 ↓ 选中后空格预览,不改单击语义。两处在真实浏览器才暴露:① 正文框有最小高度,短邮件下面的空白也要翻 → 量框内实际内容高度,只剩空白算读完(内容高度宁大勿小,避免把浮动/定位内容当空白跳过);② 正文下方 30px 外边距 + 内边距又多出一页 → 外层剩余不到 48px 算读完(附件区一定超过)。
+- 2026-12-30 代码评审 R4(codex,NEEDS_CHANGES,critical=3 important=5,`code-review4.codex.md`):
+  - #1 正文框只露出一部分时按整框高翻、漏段 -> adopted(默认下分栏即触发;步长改按框在外层视口的可见高度)
+  - #2 框重建 / 重载后沿用旧「已加载」-> adopted(切纯文本再切回即触发;改记 load 完的 Document 身份)
+  - #3 T-11/T-12 证据不全 -> adopted
+  - #4 absolute/fixed 定位尾注被当空白 -> rejected(主流客户端剥离 position,模板少见;后果是漏看尾注、按 ↑ 可回;可靠测量需遍历全部元素样式)
+  - #5 html,body{height:100%} 时 body 才是滚动元素 -> adopted(Mailchimp 等模板自带 body height:100%,与注入的 overflow:auto 叠加会把整封长信当成读完)
+  - #6 48px 余量会吞纯文本尾行 -> adopted(改为量最后一块内容的底边 `contentBottom`,删掉固定阈值)
+  - #7 已加载末封按空格不再拉下一页 -> adopted(末封时调用列表现成的 loadMore)
+  - #8 防抖中 Shift+空格提前换信 -> adopted(只有正向空格提交待选行)
+  - 先红 8 例后绿;mail-vue 568 passed;工作台 e2e 10 passed。新增 e2e「不点击 ↓ + 空格」偶发失败:失败时 ↓ 后无当前行、无挡键浮层、焦点在 body;等 1 秒后 8/8 通过(不等 3/8 失败)。**已知限制**:页面刚渲染出首行的不到 1 秒内按 ↓ 可能被吞一次,再按即可;具体是加载期哪一步未定位(unverified),e2e 改为等网络空闲后再按。

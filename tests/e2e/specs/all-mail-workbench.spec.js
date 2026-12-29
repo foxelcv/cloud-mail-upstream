@@ -100,7 +100,9 @@ test('Space previews the selected mail, reads on to the next one, arrows move, E
 	await expect(dialog.locator('.code-value')).toHaveText('555666')
 	await expect(checkbox).toHaveClass(/is-checked/)
 	await shot(page, '06-space-preview')
-	// 短邮件下面只是正文框的空白:一下空格就该到下一封。
+	// 短邮件下面只是正文框的空白:一下空格就该到下一封。正文框没加载完时空格被有意吞掉
+	// (免得跳过还没看到的邮件),所以先等正文出现 —— 人也是看到正文才按。
+	await expect(dialog.frameLocator('iframe').locator('h2')).toBeVisible()
 	expect(await spaceUntil(page, dialog.locator('.code-value'), '333444', 4)).toBe(1)
 
 	// 焦点进到正文框里,按键仍然有效。
@@ -144,6 +146,58 @@ test('Space reads a long mail page by page in the pane, then moves to the next m
 
 	expect(await spaceUntil(page, codeValue, '777888', 30)).toBeGreaterThan(2)
 	await expect(page.locator('.email-row.is-active')).toContainText(`${tag}-next`)
+})
+
+test('in the bottom pane every Space step stays inside what was visible, so no part of the body is skipped', async ({ page, world }) => {
+	const tag = `bottom-${Date.now()}`
+	const paragraphs = Array.from({ length: 80 }, (_, i) => `<p>Paragraph ${i + 1} of a long newsletter.</p>`).join('')
+	await world.api.injectEmail({ subject: `${tag}-next`, code: '135790', html: '<p>Your verification code is <b>135790</b>.</p>', withAttachment: false })
+	await world.api.injectEmail({
+		subject: `${tag}-long`, code: '864200', html: `<p>Your verification code is <b>864200</b>.</p>${paragraphs}`, withAttachment: false
+	})
+	await page.setViewportSize({ width: 1600, height: 900 })
+	await openAllMail(page, world)
+	await chooseView(page, 'Below list')
+	await row(page, `${tag}-long`).click()
+	const pane = page.locator('.pane-area')
+	const codeValue = pane.locator('.code-value')
+	await expect(codeValue).toHaveText('864200')
+	await expect(pane.frameLocator('iframe').locator('p').last()).toBeAttached()
+
+	// 正文框内容的可见区间(框内坐标):框在外层视口里露出的那一段。
+	const visible = () => pane.evaluate((root) => {
+		const frame = root.querySelector('iframe')
+		const wrap = root.querySelector('.scrollbar .el-scrollbar__wrap')
+		const f = frame.getBoundingClientRect()
+		const w = wrap.getBoundingClientRect()
+		const top = frame.contentDocument.scrollingElement.scrollTop
+		return [top + Math.max(0, w.top - f.top), top + Math.min(f.height, w.bottom - f.top)]
+	})
+	let seen = await visible()
+	for (let presses = 0; presses < 40 && (await codeValue.textContent())?.trim() === '864200'; presses++) {
+		await page.keyboard.press('Space')
+		await page.waitForTimeout(150)
+		if ((await codeValue.textContent())?.trim() !== '864200') break
+		const now = await visible()
+		expect(now[0]).toBeLessThanOrEqual(seen[1])
+		seen = now
+	}
+	await expect(codeValue).toHaveText('135790')
+})
+
+test('page mode: Down-arrow then Space previews without clicking a row', async ({ page, world }) => {
+	const tag = `nokey-${Date.now()}`
+	await seedMails(world, tag)
+	await page.setViewportSize({ width: 1440, height: 900 })
+	await openAllMail(page, world)
+	// 刚渲染出首行的一瞬间按 ↓ 偶尔被吞(8 次 3 次;等 1 秒后 8/8 通过),再按即可 —— 见决策卡增补 A 已知限制。
+	await page.waitForLoadState('networkidle')
+	await page.keyboard.press('ArrowDown')
+	await expect(page.locator('.email-row.is-active')).toHaveCount(1)
+	await page.keyboard.press('Space')
+	const dialog = page.locator('.mail-preview-dialog')
+	await expect(dialog.locator('.code-value')).toHaveText('555666')
+	await expect(page).toHaveURL(/\/all-mail$/)
 })
 
 test('code and recipient address copy straight from the list with a toast', async ({ page, world }) => {

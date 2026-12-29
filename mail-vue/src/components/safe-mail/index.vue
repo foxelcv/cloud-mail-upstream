@@ -107,8 +107,9 @@ const mode = ref('text')
 const expanded = ref(false)
 const frameError = ref(false)
 const frameRef = ref(null)
-// 正文框 load 之前它的文档还是空的,宿主翻页会误判「已到底」。
-const frameReady = ref(false)
+// 正文框 load 之前它的文档还是空的,宿主翻页会误判「已到底」。记住真正 load 完的那个文档:
+// 切到纯文本再切回、keep-alive 重新挂上时框会重建 / 重载,当前文档换了就还没就绪。
+let loadedDoc = null
 const srcdocSupported = ref(supportsSrcdoc())
 const frameHeight = computed(() => (
   expanded.value ? EXPANDED_FRAME_HEIGHT : props.height
@@ -277,25 +278,30 @@ function onFrameKeydown(event) {
 function onFrameLoad(event) {
   const doc = event.target.contentDocument
   if (!doc) return
-  frameReady.value = true
+  loadedDoc = doc
   highlightDocument(doc, props.code, titles.value)
   doc.addEventListener('click', onFrameClick)
   doc.addEventListener('auxclick', onFrameClick)
   doc.addEventListener('keydown', onFrameKeydown)
 }
 
-watch(() => [built.value, props.code], () => {
-  frameReady.value = false
-})
-
 // 给宿主的空格连读用:null = 没有正文框(纯文本);'pending' = 正文框还没加载完。
 // 框是 allow-same-origin,宿主可以直接读写它的滚动位置(框内仍然不能跑脚本)。
 function frameScroller() {
   if (!showIframe.value) return null
   const element = frameRef.value
-  const doc = frameReady.value && element?.contentDocument
-  if (!doc) return 'pending'
-  return { element, scroller: doc.scrollingElement || doc.documentElement }
+  const doc = element?.contentDocument
+  if (!doc || doc !== loadedDoc) return 'pending'
+  return { element, scroller: scrollingNode(doc) }
+}
+
+// 平时滚的是文档根。邮件样式 html,body{height:100%}(Mailchimp 等模板自带)再加上
+// 注入的 overflow:auto,根不动、body 自己滚 —— 只看根会把整封长信当成已读完。
+function scrollingNode(doc) {
+  const root = doc.scrollingElement || doc.documentElement
+  const body = doc.body
+  const scrolls = node => node.scrollHeight > node.clientHeight + 2
+  return !scrolls(root) && body && body.clientHeight > 0 && scrolls(body) ? body : root
 }
 
 defineExpose({ frameScroller })

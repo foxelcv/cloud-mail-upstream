@@ -347,8 +347,9 @@ function readOn(event) {
     if (!item || direction < 0) return false
     return showMail(item)
   }
-  // 方向键刚换了行、详情还没跟上:先把当前行显示出来,这一下不算翻页。
-  if (moveTimer) return showMail(item ?? openEmail.value)
+  // 方向键刚换了行、详情还没跟上:空格先把当前行显示出来,这一下不算翻页。
+  // Shift+空格只翻正在显示的这封,方向键的换信照旧生效。
+  if (moveTimer && direction > 0) return showMail(item ?? openEmail.value)
   const result = detailRef.value?.pageScroll?.(direction)
   if (result === 'end' && direction > 0) readNext()
 }
@@ -356,7 +357,9 @@ function readOn(event) {
 function readNext() {
   const items = listItems.value
   const index = items.findIndex(item => item.emailId === openEmail.value?.emailId)
-  if (index < 0 || index + 1 >= items.length) return
+  if (index < 0) return
+  // 读到已加载的最后一封:请列表拿下一页(它自己管请求锁和「没有更多」),到了再按就能往下读。
+  if (index + 1 >= items.length) return sysEmailScroll.value.loadMore()
   moveTo(index + 1)
   showMail(items[index + 1])
 }
