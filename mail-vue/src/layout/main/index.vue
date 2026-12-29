@@ -10,10 +10,13 @@
         <component v-if="currentFolder?.folderId === id" :is="Component" :folder-id="id" />
       </keep-alive>
     </router-view>
+    <!-- 全站唯一实例;账号面板隐藏或无 account:query 时也要可用。 -->
+    <AddAccountDialog/>
   </div>
 </template>
 <script setup>
 import account from '@/layout/account/index.vue'
+import AddAccountDialog from '@/components/account-add/index.vue'
 import {useUiStore} from "@/store/ui.js";
 import {useSettingStore} from "@/store/setting.js";
 import {computed, onBeforeUnmount, onMounted, ref, watch} from "vue";

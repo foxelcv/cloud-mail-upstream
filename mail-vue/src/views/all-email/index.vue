@@ -1,6 +1,11 @@
 <template>
   <div class="email-list-box">
+    <div ref="splitRef" class="split" :class="viewMode">
+      <div class="list-area" :style="viewMode === 'page' ? null : {flex: `0 0 ${ratio * 100}%`}">
     <emailScroll ref="sysEmailScroll"
+                 :compact="compact"
+                 :active-id="activeId"
+                 keyboard-nav
                  :get-emailList="getEmailList"
                  :email-delete="allEmailDelete"
                  :star-add="starAdd"
@@ -12,7 +17,7 @@
                  :show-account-icon="false"
                  :time-sort="params.timeSort"
                  :item-height="65"
-                 @jump="jumpContent"
+                 @jump="onRowClick"
                  @refresh-success="onRefreshSuccess"
                  @right-search="rightSearch"
                  :search-params="allEmailStore.searchParams"
@@ -23,8 +28,55 @@
         <ActionTip :label="t('clearEmail')">
           <Icon class="icon" icon="fluent:broom-sparkle-16-regular" width="22" height="22" @click="openBathDelete"/>
         </ActionTip>
+        <el-dropdown trigger="click" @command="mode => uiStore.mailViewMode = mode">
+          <span class="view-trigger">
+            <ActionTip :label="viewLabel">
+              <button type="button" class="tool-button view-mode" :aria-label="viewLabel">
+                <Icon :icon="VIEW_ICONS[uiStore.mailViewMode]" width="20" height="20"/>
+              </button>
+            </ActionTip>
+          </span>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item v-for="mode in VIEW_MODES" :key="mode" :command="mode">
+                <div class="view-option" :class="{'is-chosen': mode === uiStore.mailViewMode}">
+                  <Icon :icon="VIEW_ICONS[mode]" width="18" height="18"/>
+                  <span>{{ t(VIEW_LABELS[mode]) }}</span>
+                </div>
+              </el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <ActionTip v-if="canAddMailbox" :label="t('addAccount')">
+          <button type="button" class="tool-button add-mailbox" :aria-label="t('addAccount')" @click="uiStore.openAddAccount()">
+            <Icon icon="ion:add-outline" width="22" height="22"/>
+          </button>
+        </ActionTip>
       </template>
     </emailScroll>
+      </div>
+      <template v-if="viewMode !== 'page'">
+        <SplitHandle :direction="viewMode" :ratio="ratio" :label="t('mailPaneResize')"
+                     @update:ratio="setRatio"/>
+        <div class="pane-area">
+          <MailDetail v-if="openEmail" :key="openEmail.emailId" :summary="openEmail" :source="PANE_SOURCE" embedded
+                      @close="closeMail" @removed="onRemoved" @open-page="openPage(openEmail)" @frame-key="onFrameKey"/>
+          <div v-else class="pane-empty">{{ t('mailPaneEmpty') }}</div>
+        </div>
+      </template>
+    </div>
+    <el-dialog :model-value="viewMode === 'page' && !!openEmail" class="mail-preview-dialog" top="5vh"
+               width="min(1000px, 92%)" :fullscreen="smallScreen" :show-close="false" :close-on-press-escape="false"
+               destroy-on-close @update:model-value="value => value || closeMail()" @opened="previewRef?.focus()">
+      <div ref="previewRef" class="preview-body" tabindex="-1">
+        <MailDetail v-if="viewMode === 'page' && openEmail" :key="openEmail.emailId" :summary="openEmail"
+                    :source="PANE_SOURCE" embedded @close="closeMail" @removed="onRemoved"
+                    @open-page="openPage(openEmail)" @frame-key="onFrameKey"/>
+      </div>
+      <template #footer>
+        <div class="preview-hint">{{ t('mailPreviewHint') }}</div>
+      </template>
+    </el-dialog>
     <el-dialog v-model="showBathDelete" :title="$t('clearEmail')" width="335"
                @closed="closedClear">
       <div class="clear-email">
@@ -58,7 +110,15 @@ import ActionTip from '@/components/email-scroll/action-tip.vue'
 import {trimMailSearch} from '@/utils/mail-search.js'
 import {starAdd, starCancel} from "@/request/star.js";
 import emailScroll from "@/components/email-scroll/index.vue"
-import {defineOptions, reactive, ref, watch, onMounted, onBeforeUnmount} from "vue";
+import {computed, defineOptions, reactive, ref, shallowRef, watch, onMounted, onBeforeUnmount, onDeactivated} from "vue";
+import {useElementSize, useMediaQuery} from "@vueuse/core";
+import {useMailKeyboard} from "@/composables/useMailKeyboard.js";
+import MailDetail from "@/components/mail-detail/index.vue";
+import SplitHandle from "@/components/mail-detail/split-handle.vue";
+import {clampRatio, isCompactList, resolveViewMode, VIEW_MODES} from "@/utils/mail-view.js";
+import {useUiStore} from "@/store/ui.js";
+import {useAccountStore} from "@/store/account.js";
+import {hasPerm} from "@/perm/perm.js";
 import {useAllEmailStore} from "@/store/all-email.js";
 import {useEmailStore} from "@/store/email.js";
 import {
@@ -213,6 +273,153 @@ function jumpContent(email) {
 }
 
 
+const uiStore = useUiStore();
+const accountStore = useAccountStore();
+
+const canAddMailbox = computed(() => hasPerm('account:add')
+    && settingStore.settings.addEmail === 0 && settingStore.settings.manyEmail === 0)
+
+const PANE_SOURCE = {mailbox: 'all-mail', delType: 'physics', showStar: false, showReply: false, showUnread: false}
+const VIEW_ICONS = {
+  page: 'material-symbols-light:web-asset',
+  right: 'material-symbols-light:right-panel-open-outline',
+  bottom: 'material-symbols-light:bottom-panel-open-outline'
+}
+const VIEW_LABELS = {page: 'mailViewPage', right: 'mailViewRight', bottom: 'mailViewBottom'}
+
+const splitRef = ref(null)
+const {width, height} = useElementSize(splitRef)
+const area = reactive({width: 0, height: 0})
+// keep-alive 摘掉 DOM 时会量到 0,那不是“窗口变小”,沿用上一次的尺寸。
+watch([width, height], ([w, h]) => {
+  if (w > 0 && h > 0) Object.assign(area, {width: w, height: h})
+}, {immediate: true})
+
+const viewMode = computed(() => resolveViewMode(uiStore.mailViewMode, area.width, area.height))
+const ratio = computed(() => clampRatio(uiStore.mailSplitRatio?.[viewMode.value]))
+const compact = computed(() => isCompactList(viewMode.value, area.width, ratio.value))
+const viewLabel = computed(() => {
+  const label = `${t('mailViewMode')}: ${t(VIEW_LABELS[uiStore.mailViewMode])}`
+  return area.width && viewMode.value !== uiStore.mailViewMode ? `${label} · ${t('mailViewNarrow')}` : label
+})
+
+function setRatio(value) {
+  uiStore.mailSplitRatio = {...uiStore.mailSplitRatio, [viewMode.value]: value}
+}
+
+// activeId 是“当前行”;openEmail 是分栏/浮层里正在显示的那一封。
+const activeId = ref(0)
+const openEmail = shallowRef(null)
+const listItems = computed(() => sysEmailScroll.value?.emailList ?? [])
+
+function findItem(emailId) {
+  return listItems.value.find(item => item.emailId === emailId)
+}
+
+// 连按方向键时高亮立即移动,只给停下来的那一封发详情请求。
+const MOVE_DELAY = 120
+let moveTimer = null
+
+function cancelMove() {
+  clearTimeout(moveTimer)
+  moveTimer = null
+}
+
+function showMail(email) {
+  cancelMove()
+  openEmail.value = email
+}
+
+function closeMail() {
+  cancelMove()
+  openEmail.value = null
+}
+
+function toggleCurrent() {
+  const item = findItem(activeId.value)
+  if (!item) return false
+  if (openEmail.value && (moveTimer || openEmail.value.emailId === item.emailId)) closeMail()
+  else showMail(item)
+}
+
+function move(step) {
+  const items = listItems.value
+  if (!items.length) return false
+  const index = items.findIndex(item => item.emailId === activeId.value)
+  const next = index < 0 ? 0 : Math.min(items.length - 1, Math.max(0, index + step))
+  activeId.value = items[next].emailId
+  sysEmailScroll.value.scrollToId(activeId.value)
+  if (next >= items.length - 5) sysEmailScroll.value.loadMore()
+  if (!openEmail.value) return
+  cancelMove()
+  moveTimer = setTimeout(() => {
+    moveTimer = null
+    openEmail.value = findItem(activeId.value) ?? null
+  }, MOVE_DELAY)
+}
+
+const previewRef = ref(null)
+const smallScreen = useMediaQuery('(max-width: 767px)')
+const onFrameKey = useMailKeyboard({
+  ' ': toggleCurrent,
+  ArrowUp: () => move(-1),
+  ArrowDown: () => move(1),
+  Enter: () => {
+    const item = findItem(activeId.value)
+    if (!item) return false
+    openPage(item)
+  },
+  Escape: () => {
+    if (!openEmail.value) return false
+    closeMail()
+  }
+}, previewRef)
+
+// 浮层不能跟着跨页面;分栏内容保留,回来还在。
+onDeactivated(() => {
+  cancelMove()
+  if (viewMode.value === 'page') closeMail()
+})
+onBeforeUnmount(cancelMove)
+
+function openPage(email) {
+  closeMail()
+  jumpContent(email)
+}
+
+function onRowClick(email) {
+  activeId.value = email.emailId
+  if (viewMode.value === 'page') return openPage(email)
+  showMail(email)
+}
+
+function onRemoved(ids) {
+  if (ids.includes(openEmail.value?.emailId)) closeMail()
+}
+
+// 退化到独立页模式时收起分栏(当前行保留),不让它突然变成浮层。
+watch(viewMode, mode => {
+  if (mode === 'page') closeMail()
+})
+
+// 删除、刷新、换搜索条件后,按 emailId 重新认领当前邮件。
+watch(() => listItems.value.map(item => item.emailId), () => {
+  if (activeId.value && !findItem(activeId.value)) activeId.value = 0
+  if (!openEmail.value) return
+  const item = findItem(openEmail.value.emailId)
+  if (item) openEmail.value = item
+  else closeMail()
+})
+
+watch(() => listItems.value.filter(item => item.checked).map(item => item.emailId), ids => {
+  if (ids.length === 1) activeId.value = ids[0]
+})
+
+watch(() => accountStore.currentAccountId, () => {
+  activeId.value = 0
+  closeMail()
+})
+
 function getEmailList(emailId, size) {
   const search = allEmailStore.searchParams
   return allEmailList({
@@ -322,6 +529,71 @@ async function pullLatest() {
   height: 100%;
   width: 100%;
   overflow: hidden;
+}
+
+.split {
+  display: flex;
+  height: 100%;
+  width: 100%;
+
+  &.bottom {
+    flex-direction: column;
+  }
+}
+
+.list-area,
+.pane-area {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.pane-empty {
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  height: 100%;
+  color: var(--secondary-text-color);
+}
+
+.preview-body {
+  height: 75vh;
+  outline: none;
+}
+
+:deep(.mail-preview-dialog.is-fullscreen) .preview-body {
+  height: calc(100vh - 90px);
+}
+
+.preview-hint {
+  text-align: center;
+  font-size: 12px;
+  color: var(--secondary-text-color);
+}
+
+.view-trigger {
+  display: inline-flex;
+}
+
+.tool-button {
+  display: flex;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+
+.view-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+
+  &.is-chosen {
+    color: var(--el-color-primary);
+    font-weight: bold;
+  }
 }
 
 

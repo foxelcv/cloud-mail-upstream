@@ -3,11 +3,15 @@ import { defineStore } from 'pinia'
 export const useUiStore = defineStore('ui', {
     state: () => ({
         asideShow: window.innerWidth > 1024,
+        // 全部邮件的打开方式偏好与分栏比例(列表所占份额)。
+        mailViewMode: 'page',
+        mailSplitRatio: { right: 0.5, bottom: 0.5 },
         // null 表示用户尚未选择，按当前页面决定是否展开。
         moreOpen: null,
         foldersOpen: null,
         folderEditor: { open: false, id: null, name: '', emailIds: [] },
         accountShow: false,
+        addAccountOpen: false,
         backgroundLoading: true,
         changeNotice: 0,
         writerRef: null,
@@ -22,6 +26,9 @@ export const useUiStore = defineStore('ui', {
         }
     }),
     actions: {
+        openAddAccount() {
+            this.addAccountOpen = true
+        },
         openFolderEditor(folder, emailIds = []) {
             this.folderEditor = { open: true, id: folder?.folderId ?? null, name: folder?.name ?? '', emailIds }
         },
@@ -34,6 +41,6 @@ export const useUiStore = defineStore('ui', {
         }
     },
     persist: {
-        pick: ['accountShow', 'dark', 'moreOpen', 'foldersOpen'],
+        pick: ['accountShow', 'dark', 'moreOpen', 'foldersOpen', 'mailViewMode', 'mailSplitRatio'],
     },
 })

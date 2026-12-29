@@ -1,5 +1,5 @@
 <template>
-  <div class="email-container">
+  <div class="email-container" :class="{ compact: props.compact }">
     <div class="header-actions">
       <el-checkbox
           v-model="checkAll"
@@ -50,7 +50,7 @@
                         :key="keyCount"
         >
           <template #default="{ data: item, index }" >
-            <div :class="['email-row', props.type, { 'right-checked': item.rightChecked }]"
+            <div :class="['email-row', props.type, { 'right-checked': item.rightChecked, 'is-active': props.activeId && item.emailId === props.activeId }]"
                  :data-checked="item.checked"
                  @pointerenter="schedulePrefetch($event, item.emailId)"
                  @pointerleave="cancelPrefetch"
@@ -63,7 +63,7 @@
               <el-checkbox :class=" props.type === 'all-email' ? 'all-email-checkbox' : 'checkbox'"
                            v-model="item.checked"
                            :disabled="!item.checked && isSelectMax"
-                           @click.stop></el-checkbox>
+                           @click.stop="releaseCheckboxFocus"></el-checkbox>
               <div @click.stop="starChange(item)" class="pc-star" v-if="showStar">
                 <Icon v-if="item.isStar" icon="fluent-color:star-16" width="20" height="20"/>
                 <Icon v-else icon="solar:star-line-duotone" width="18" height="18"/>
@@ -80,7 +80,7 @@
                   <div v-else></div>
                   <span class="name">
                     <span>
-                      <div class="unread" v-if="isMobile && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
+                      <div class="unread" v-if="compactRow && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
                       <slot name="name" :email="item"><span v-html="item.nameHtml"></span></slot>
                     </span>
                     <span>
@@ -92,8 +92,9 @@
                 <div>
                   <div class="email-text">
                     <span class="email-subject" :style="(item.unread === EmailUnreadEnum.UNREAD && showUnread)  ? 'font-weight: bold' : ''">
-                      <div class="unread" v-if="!isMobile && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
-                      <span v-if="item.code" class="code-tag" @click.stop="copyCode(item.code)">[{{ t('codeLabel') }}{{ item.code }}]</span>
+                      <div class="unread" v-if="!compactRow && (item.unread === EmailUnreadEnum.UNREAD && showUnread) "/>
+                      <button type="button" v-if="item.code" class="code-tag" :title="t('copyCodeTip')"
+                              @mousedown.prevent @click.stop="copyCode(item.code)">{{ t('codeLabel') }}{{ item.code }}</button>
                       <span class="subject-text">
                         <slot name="subject" :email="item" >
                           <span v-html="item.subjectHtml"></span>
@@ -113,7 +114,11 @@
                       <span>
                         <Icon icon="mdi-light:email" width="20" height="20"/>
                       </span>
-                      <span v-html="item.accountEmailHtml"></span>
+                      <span v-if="props.type === 'all-email' && rowAddress(item)">
+                        <button type="button" class="address-copy" :title="t('copyAddressTip')" v-html="item.accountEmailHtml"
+                                @mousedown.prevent @click.stop="copyToast(rowAddress(item), 'addressCopied')"></button>
+                      </span>
+                      <span v-else v-html="item.accountEmailHtml"></span>
                     </div>
                   </div>
                 </div>
@@ -285,7 +290,7 @@ import {useSettingStore} from "@/store/setting.js";
 import {sleep} from "@/utils/time-utils.js"
 import {fromNow} from "@/utils/day.js";
 import {useI18n} from "vue-i18n";
-import {useCopyWithFallback} from "@/composables/useCopyWithFallback.js"
+import {useCopyToast} from "@/composables/useCopyToast.js"
 import {EmailUnreadEnum} from "@/enums/email-enum.js";
 import {hasPerm} from '@/perm/perm.js'
 import { UseVirtualList } from '@vueuse/components'
@@ -343,13 +348,26 @@ const props = defineProps({
   searchParams: {
     type: Object,
     default: () => ({})
+  },
+  // 以下仅全部邮件使用;不传时与原行为一致。
+  compact: {
+    type: Boolean,
+    default: false
+  },
+  activeId: {
+    type: Number,
+    default: 0
+  },
+  keyboardNav: {
+    type: Boolean,
+    default: false
   }
 })
 
 const emit = defineEmits(['jump', 'refresh-before', 'refresh-success', 'delete-draft', 'right-search'])
 
 const {t} = useI18n()
-const {copy} = useCopyWithFallback()
+const copyToast = useCopyToast()
 const settingStore = useSettingStore()
 const uiStore = useUiStore();
 const emailStore = useEmailStore();
@@ -425,7 +443,9 @@ defineExpose({
   loading,
   latestEmail,
   noLoading,
-  total
+  total,
+  scrollToId,
+  loadMore: loadData
 })
 
 onActivated(() => {
@@ -466,11 +486,14 @@ const list = computed(() => {
   return [...emailList, ...expandList]
 })
 
+// 与样式里的 compact-rows 一一对应:窄屏媒体查询,或被分栏强制紧凑。
+const compactRow = computed(() => props.compact || isMobile.value)
+
 const itemHeight = computed(() => {
     if (props.type === 'all-email') {
-      return isMobile.value ? 132 : 65;
+      return compactRow.value ? 132 : 65;
     } else  {
-      return isMobile.value ? 83 : 48;
+      return compactRow.value ? 83 : 48;
     }
 })
 
@@ -483,8 +506,15 @@ watch(scrollbarRef, () => {
 })
 
 // 强制刷新 (itemHeight 更改后虚拟滚动列表不会自己更新)
-watch(itemHeight, () => {
+watch(itemHeight, (height, oldHeight) => {
   keyCount.value ++
+  if (!props.keyboardNav || !scrollTop) return
+  // 分栏切换会改行高并重建列表,按原来的首行位置滚回去。
+  const index = scrollTop / oldHeight
+  nextTick(() => {
+    const el = scrollbarRef.value?.$el
+    if (el) el.scrollTop = index * height
+  })
 })
 
 watch(followLoading, (isFollowLoading) => {
@@ -698,24 +728,31 @@ function handleSearch(type, value) {
   emit('right-search', type, value);
 }
 
-async function copyCode(code) {
-  try {
-    const result = await copy(code)
-    if (result.copied) {
-      ElMessage({
-        message: t('copySuccessMsg'),
-        type: 'success',
-        plain: true
-      })
-    }
-  } catch (err) {
-    console.error(`${t('copyFailMsg')}:`, err);
-    ElMessage({
-      message: t('copyFailMsg'),
-      type: 'error',
-      plain: true
-    })
-  }
+function copyCode(code) {
+  return copyToast(code, 'codeCopied')
+}
+
+// 地址行展示的是哪一个:收件显示收件邮箱,发件显示发件邮箱。
+function rowAddress(email) {
+  return email.type === 0 ? email.toEmail : email.sendEmail
+}
+
+// 鼠标点过的复选框不留焦点,之后按空格是预览而不是反复勾选;键盘触发的 click detail 为 0。
+function releaseCheckboxFocus(event) {
+  if (!props.keyboardNav || !event.detail) return
+  const box = event.currentTarget
+  setTimeout(() => {
+    if (box.contains(document.activeElement)) document.activeElement.blur()
+  })
+}
+
+function scrollToId(emailId) {
+  const index = list.value.findIndex(item => item.emailId === emailId)
+  const el = scrollbarRef.value?.$el
+  if (index < 0 || !el) return
+  const top = index * itemHeight.value
+  if (top < el.scrollTop) el.scrollTop = top
+  else if (top + itemHeight.value > el.scrollTop + el.clientHeight) el.scrollTop = top + itemHeight.value - el.clientHeight
 }
 
 // 草稿保存在本地，按草稿 ID 交给父组件删除。
@@ -1060,6 +1097,101 @@ function renderHighlight(value, field) {
 
 </script>
 <style lang="scss" scoped>
+// 紧凑行布局。窄屏媒体查询与分栏强制紧凑共用,避免两份规则漂移。
+@mixin compact-rows {
+  :deep(.email-row) {
+    height: 83px;
+
+    &.all-email {
+      height: 132px;
+    }
+
+    .user-info {
+      flex-direction: column;
+    }
+
+    .title-column {
+      grid-template-columns: 1fr !important;
+      gap: 4px !important;
+    }
+
+    .title {
+      padding-right: 15px;
+      grid-template-columns: 1fr;
+      gap: 4px;
+
+      .email-text {
+        grid-template-columns: 1fr;
+
+        .email-content {
+          padding-left: 0;
+          margin-top: 0;
+        }
+      }
+    }
+
+    .email-right {
+      display: none;
+    }
+
+    .email-right-skeleton {
+      display: none;
+    }
+  }
+
+  .pc-star {
+    display: none;
+  }
+
+  .phone-star {
+    display: block;
+    align-self: end;
+    padding-right: 16px;
+    padding-top: 8px;
+  }
+
+  .star-pd {
+    padding-top: 6px !important;
+  }
+}
+
+// 强制紧凑时视口仍可能大于 1366px,需撤销只给宽屏的规则。
+@mixin desktop-reset {
+  :deep(.email-row) {
+    .all-email-checkbox {
+      justify-content: center;
+      height: var(--el-checkbox-height, 32px);
+      align-self: auto;
+      padding-bottom: 0;
+    }
+
+    &.draft .title,
+    &.all-email .title {
+      grid-template-columns: 1fr;
+    }
+
+    .title {
+      .email-sender {
+        .name {
+          grid-template-columns: auto 1fr;
+
+          > span:last-child {
+            display: flex;
+          }
+        }
+
+        .phone-time {
+          display: inline;
+        }
+      }
+
+      .email-text .email-subject {
+        padding-left: 0;
+      }
+    }
+  }
+}
+
 :deep(.search-hit) {
   background-color: var(--search-hit-background);
   color: inherit;
@@ -1145,9 +1277,6 @@ function renderHighlight(value, field) {
   position: relative;
   transition: background 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
   height: 48px;
-  @media (max-width: 1366px) {
-    height: 83px;
-  }
 
   @media (pointer: coarse) {
     /* 触屏 */
@@ -1158,9 +1287,6 @@ function renderHighlight(value, field) {
     .email-status {
       align-self: start;
     }
-    @media (max-width: 1366px) {
-      height: 132px;
-    }
   }
   .user-info {
     display: flex;
@@ -1169,9 +1295,6 @@ function renderHighlight(value, field) {
     margin-top: 5px;
     margin-bottom: 2px;
     color: var(--email-scroll-content-color);
-    @media (max-width: 1366px) {
-      flex-direction: column;
-    }
 
     .user, .account {
       overflow: hidden;
@@ -1195,6 +1318,26 @@ function renderHighlight(value, field) {
         position: relative;
         bottom: 5px;
       }
+    }
+  }
+
+  .address-copy {
+    max-width: calc(100% - 25px);
+    margin: 0;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    line-height: normal;
+    overflow: hidden;
+    white-space: nowrap;
+    text-overflow: ellipsis;
+    cursor: pointer;
+
+    &:hover, &:focus-visible {
+      color: var(--el-color-primary);
+      text-decoration: underline;
     }
   }
 
@@ -1225,24 +1368,10 @@ function renderHighlight(value, field) {
     }
   }
 
-  .title-column {
-    @media (max-width: 1366px) {
-      grid-template-columns: 1fr !important;
-      gap: 4px !important;
-    }
-  }
-
   .title {
     flex: 1;
     display: grid;
     grid-template-columns: var(--mail-sender-width) 1fr;
-    @media (max-width: 1366px) {
-      padding-right: 15px;
-    }
-    @media (max-width: 1366px) {
-      grid-template-columns: 1fr;
-      gap: 4px;
-    }
 
     .email-sender {
       color: var(--el-text-color-primary);
@@ -1322,9 +1451,6 @@ function renderHighlight(value, field) {
     .email-text {
       display: grid;
       grid-template-columns: auto 1fr;
-      @media (max-width: 1366px) {
-        grid-template-columns: 1fr;
-      }
 
       .email-subject {
         display: flex;
@@ -1342,13 +1468,24 @@ function renderHighlight(value, field) {
         flex: 0 0 auto;
         max-width: 170px;
         height: 20px;
-        line-height: 20px;
-        font-size: 14px;
-        color: var(--el-text-color-primary);
+        line-height: 18px;
+        margin: 0;
+        padding: 0 6px;
+        border: 1px solid var(--el-color-primary-light-5);
+        border-radius: 4px;
+        background: var(--el-color-primary-light-9);
+        color: var(--el-color-primary);
+        font-family: ui-monospace, Consolas, monospace;
+        font-size: 13px;
+        font-variant-numeric: tabular-nums;
         overflow: hidden;
         white-space: nowrap;
         text-overflow: ellipsis;
         cursor: pointer;
+
+        &:hover, &:focus-visible {
+          border-color: var(--el-color-primary);
+        }
       }
 
       .subject-text {
@@ -1364,10 +1501,6 @@ function renderHighlight(value, field) {
         text-overflow: ellipsis;
         padding-left: 10px;
         color: var(--email-scroll-content-color);
-        @media (max-width: 1366px) {
-          padding-left: 0;
-          margin-top: 0;
-        }
       }
     }
   }
@@ -1380,15 +1513,6 @@ function renderHighlight(value, field) {
     display: flex;
     padding-left: 15px;
     align-items: center;
-    @media (max-width: 1366px) {
-      display: none;
-    }
-  }
-
-  .email-right-skeleton {
-    @media (max-width: 1366px) {
-      display: none;
-    }
   }
 
   &:hover {
@@ -1407,6 +1531,13 @@ function renderHighlight(value, field) {
   &.right-checked[data-checked="true"]:hover {
     background-color: var(--email-hover-background);
   }
+
+  // 左侧色条让“当前行”与悬停、勾选区分开。
+  &.is-active,
+  &.is-active:hover {
+    background-color: var(--el-color-primary-light-9);
+    box-shadow: inset 3px 0 0 var(--el-color-primary), var(--header-actions-border);
+  }
 }
 
 
@@ -1420,17 +1551,20 @@ function renderHighlight(value, field) {
 }
 
 @media (max-width: 1366px) {
-  .pc-star {
-    display: none;
-  }
-  .phone-star {
-    display: block;
-    align-self: end;
-    padding-right: 16px;
-    padding-top: 8px;
-  }
-  .star-pd {
-    padding-top: 6px !important;
+  @include compact-rows;
+}
+
+.email-container.compact {
+  @include compact-rows;
+  @include desktop-reset;
+
+  .header-actions {
+    gap: 8px;
+
+    .header-left {
+      min-width: 0;
+      column-gap: 14px;
+    }
   }
 }
 
