@@ -149,3 +149,29 @@ describe('指令句式:用 / 输入这个数字来登录或验证', () => {
 		expect(await codeOf(text)).toBe('');
 	});
 });
+
+describe('候选边界:逐格与分组', () => {
+	const cells = (code, tag) => `<p>Your verification code</p>${tag === 'td'
+		? `<table><tr>${[...code].map(c => `<td>${c}</td>`).join('')}</tr></table>`
+		: `<p>${[...code].map(c => `<span>${c}</span>`).join('')}</p>`}`;
+	const htmlCode = async (html, subject = '') => (await aiService.extract(
+		{ env: {} }, { from: {}, subject, text: '', html }, { aiCode: settingConst.aiCode.RULE_ONLY })).code;
+
+	it.each(['td', 'span'])('%s 逐格码不吞下一段的有效期', async (tag) => {
+		expect(await htmlCode(`${cells('482913', tag)}<p>5 minutes left</p>`)).toBe('482913');
+		expect(await htmlCode(`${cells('482913', tag)}<p>10 minutes left</p>`)).toBe('482913');
+	});
+
+	it.each(['td', 'span'])('%s 逐格的字母数字混合码', async (tag) => {
+		expect(await htmlCode(cells('A7K9Q2', tag))).toBe('A7K9Q2');
+	});
+
+	it('更长的分组数字不截成短码', async () => {
+		expect(await codeOf('Your OTP for user 123 456 789 is 482913.')).toBe('482913');
+		expect(await codeOf('Your OTP reference 1234 5678 9012')).toBe('');
+	});
+
+	it('主题点明用途、正文独行 G- 码', async () => {
+		expect(await codeOf('Hello there, welcome.\nG-482913\nThanks', 'Your Google verification code')).toBe('482913');
+	});
+});

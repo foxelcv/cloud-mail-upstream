@@ -411,8 +411,13 @@ watch(() => listItems.value.map(item => item.emailId), () => {
   else closeMail()
 })
 
-watch(() => listItems.value.filter(item => item.checked).map(item => item.emailId), ids => {
-  if (ids.length === 1) activeId.value = ids[0]
+// 监听标量:列表来新信或翻页时勾选没变,就不能把当前行抢回勾选的那一行。
+const soleCheckedId = computed(() => {
+  const checked = listItems.value.filter(item => item.checked)
+  return checked.length === 1 ? checked[0].emailId : 0
+})
+watch(soleCheckedId, id => {
+  if (id) activeId.value = id
 })
 
 watch(() => accountStore.currentAccountId, () => {

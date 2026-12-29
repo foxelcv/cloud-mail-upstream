@@ -185,9 +185,11 @@ function nearest(found, start, end) {
 }
 
 // 候选三种形态,按顺序尝试:
-//   逐字拆开(`<td>` / `<span>` 一格一位) · 分组(`482 913` / `4829 1357`) · 连续串(最多一个连字符)。
+//   逐字拆开(`<td>` 一行一位 / `<span>` 空格隔开) · 分组(`482 913` / `4829 1357`) · 连续串(最多一个连字符)。
+// 一行一位时每位都必须独占一行,否则会把下一段「5 minutes left」的 5 拼进来。
+// 三组以上的长编号整串吃下,由长度上限淘汰,免得剩下的一组单独冒充验证码。
 // `2026-08-25` / `555-987-6543` 这类结构整体匹配不上,不需要额外的日期/电话正则。
-const CODE_CANDIDATE = /(?<![A-Za-z0-9-])(?:(\d(?:\s{1,4}\d(?![A-Za-z0-9-])){3,7})|(\d{3} \d{3}|\d{4} \d{4})|([A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?))(?![A-Za-z0-9-])/g;
+const CODE_CANDIDATE = /(?<![A-Za-z0-9-])(?:([A-Z0-9](?:\n{1,2}[A-Z0-9](?=\n|$)){3,7}|[A-Z0-9](?: {1,3}[A-Z0-9](?![A-Za-z0-9-])){3,7})|(\d{3,4}(?: \d{3,4}){2,}|\d{3} \d{3}|\d{4} \d{4})|([A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?))(?![A-Za-z0-9-])/g;
 
 // Google 的 `G-482913`:前缀不属于要粘贴的内容。换成等长空格,偏移不变。
 const GOOGLE_PREFIX = /(?<![A-Za-z0-9-])G-(?=\d{4,8}(?![A-Za-z0-9-]))/g;
@@ -216,8 +218,8 @@ function isAmount(text, start, end) {
 
 // 分组/拆字形态的两侧还挨着数字,说明只截到了更长一串(电话、卡号)的一段。
 function partOfLongerRun(text, start, end) {
-	return /\d\s{1,4}$/.test(text.slice(Math.max(0, start - 5), start))
-		|| /^\s{1,4}\d(?![A-Za-z0-9])/.test(text.slice(end, end + 6));
+	return /\d {1,3}$|(?:^|\n)[A-Z0-9]\n{1,2}$/.test(text.slice(Math.max(0, start - 5), start))
+		|| /^ {1,3}\d|^\n{1,2}[A-Z0-9](?:\n|$)/.test(text.slice(end, end + 5));
 }
 
 // 正文经 formatText 后每行已去掉首尾空白,只看紧邻的两个字符即可 —— 整行回扫在超长单行上是二次耗时。
@@ -342,8 +344,10 @@ function compareRank(a, b) {
 function loneBodyCode({ text, negativeHits }) {
 	const found = [];
 	let start = 0;
-	for (const line of text.split('\n')) {
-		const end = start + line.length;
+	for (const rawLine of text.split('\n')) {
+		const end = start + rawLine.length;
+		// G- 前缀已换成等长空格,比对前去掉。
+		const line = rawLine.trim();
 		const chars = line.replace(/[- ]/g, '');
 		if (chars.length >= CODE_MIN && chars.length <= CODE_MAX
 			&& /^(?:\d{3} \d{3}|\d{4} \d{4}|[A-Za-z0-9]{2,8}(?:-[A-Za-z0-9]{2,8})?)$/.test(line)

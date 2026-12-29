@@ -227,6 +227,21 @@ describe('all-email keyboard', () => {
         await flushPromises()
     }
 
+    it('a checked row does not take the position back when new mail arrives', async () => {
+        await mountView()
+        list.emailList[0].checked = true
+        await flushPromises()
+        key(' ')
+        key('ArrowDown')
+        await tick(200)
+        expect(activeId()).toBe(2)
+        list.emailList.unshift({ emailId: 9, subject: 'S9', checked: false })
+        list.emailList.push({ emailId: 10, subject: 'S10', checked: false })
+        await flushPromises()
+        expect(activeId()).toBe(2)
+        expect(overlay().text()).toBe('S2')
+    })
+
     it('Space toggles the preview overlay for the current row in page mode', async () => {
         await mountAt(2)
         expect(activeId()).toBe(2)

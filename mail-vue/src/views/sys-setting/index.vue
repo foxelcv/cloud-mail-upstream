@@ -1720,6 +1720,8 @@ function change(e) {
   delete settingForm.s3SecretKey
   delete settingForm.tgBotToken
   delete settingForm.resendTokens
+  // 只由它自己的开关提交:另一个旧标签页改别的设置时,不能顺带把链接确认写回关闭。
+  delete settingForm.linkConfirm
   editSetting(settingForm, false)
 }
 

@@ -108,7 +108,9 @@ test('Space previews the selected mail, arrows move on, Escape closes, Enter ope
 test('code and recipient address copy straight from the list with a toast', async ({ page, world }) => {
 	const tag = `copy-${Date.now()}`
 	await world.api.injectEmail({
-		subject: `${tag}-ja`, code: '482913', withAttachment: false,
+		subject: `${tag}-ja`, withAttachment: false,
+		// AI 桩拿到的是另一个值:只有规则层真的认出日文,期望码才对得上。
+		code: '000000', expectCode: '482913',
 		text: '認証コード: 482913\nこのコードは10分間有効です。', html: '<p>認証コード: <b>482913</b></p>'
 	})
 	await openAllMail(page, world)
