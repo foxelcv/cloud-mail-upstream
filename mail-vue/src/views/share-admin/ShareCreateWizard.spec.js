@@ -3,6 +3,7 @@ import path from 'node:path'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createI18n } from 'vue-i18n'
+import { createPinia, setActivePinia } from 'pinia'
 import en from '@/i18n/en.js'
 
 const { createMailShare, accountList, confirm, message, copySpy, copyOutcome, copyFactory } = vi.hoisted(() => {
@@ -72,6 +73,7 @@ import {
     parseShareEmails
 } from './presets.js'
 import ShareCreateWizard from './ShareCreateWizard.vue'
+import { useUserStore } from '@/store/user.js'
 
 // A select stub that carries its model as JSON: the duration picker is the only select left
 // after P2 replaced the mailbox dropdown with the full-address textarea.
@@ -243,6 +245,8 @@ describe('share-admin create wizard (AC-CAP-12 / AC-CAP-14 / P2 emails)', () => 
         // outlives a test: without this every case after an unresolved create would mount into
         // someone else's locked recovery state.
         window.sessionStorage.clear()
+        setActivePinia(createPinia())
+        useUserStore().user = { userId: 1 }
         // The capability memory is module scoped on purpose (it must outlive one dialog), so
         // each case has to put it back to the pristine deployment state.
         capabilityV2.value = 'unknown'
@@ -439,6 +443,27 @@ describe('share-admin create wizard (AC-CAP-12 / AC-CAP-14 / P2 emails)', () => 
 
         expect(createMailShare).toHaveBeenCalledTimes(2)
         expect(keyAt(1)).toBe(keyAt(0))
+    })
+
+    // Signing out clears the record, but an expired session (401) or a deleted account does not
+    // go through that button, and the next person may sign in on the same tab.
+    it('never hands the pending create to another user on the same tab', async () => {
+        createMailShare.mockRejectedValueOnce(transportFailure())
+        const first = await openWizard()
+        await fillEmails(first)
+        await submit(first)
+        first.unmount()
+
+        useUserStore().user = { userId: 2 }
+        const second = await openWizard()
+
+        expect(second.find('[data-test="wizard-unknown"]').exists()).toBe(false)
+        expect(second.get('[data-test="wizard-emails"]').element.value).toBe('')
+        expect(window.sessionStorage.getItem('mail-share:create-pending')).toBeNull()
+
+        await fillEmails(second)
+        await submit(second)
+        expect(keyAt(1)).not.toBe(keyAt(0))
     })
 
     it('drops the stored context once the server answered, so the next mount creates freely', async () => {

@@ -403,6 +403,7 @@ import {ElMessage} from "element-plus"
 import {useCopyWithFallback} from "@/composables/useCopyWithFallback.js"
 import {createMailShare, newIdempotencyKey} from "@/request/mail-share.js"
 import {buildShareUrl} from "@/views/email/build-share-url.js"
+import {useUserStore} from "@/store/user.js"
 import {
   DURATION_CUSTOM,
   DURATION_UNITS,
@@ -528,6 +529,12 @@ function pendingStore() {
   }
 }
 
+// 登出按钮会摘掉这条记录,但会话过期(401)、注销账号这些出口不经过它。记录因此自带归属:
+// 换了人就当它不存在,同一个人重新登录则照样能恢复。
+function currentUserId() {
+  return userStore.user?.userId ?? null
+}
+
 function readPendingCreate() {
   const store = pendingStore()
   if (!store) {
@@ -546,12 +553,17 @@ function readPendingCreate() {
     if (!parsed.body || typeof parsed.body !== 'object' || Array.isArray(parsed.body)) {
       return null
     }
+    if (parsed.userId == null || parsed.userId !== currentUserId()) {
+      store.removeItem(PENDING_CREATE_STORAGE_KEY)
+      return null
+    }
     return parsed
   } catch (err) {
     return null
   }
 }
 
+const userStore = useUserStore()
 const visible = ref(false)
 const submitting = ref(false)
 // The response never arrived, so the share may or may not exist. Locking the form is what
@@ -903,6 +915,7 @@ async function submit() {
     // 在请求离开之前落盘。请求一旦上路,刷新后必须还能找回同一把钥匙和同一份请求体,否则
     // 重建出来的向导就会换键盲建第二条分享(AC-CAP-14)。
     writePendingCreate({
+      userId: currentUserId(),
       key,
       body,
       state: PENDING_STATE_UNKNOWN,
